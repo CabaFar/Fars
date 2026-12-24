@@ -35,21 +35,42 @@ export type SalesDay = {
 
 export type SalesKey = keyof SalesDay
 
+export const EXPENSE_SECTIONS = [
+  { id: 'food', label: 'الأكل' },
+  { id: 'drinks', label: 'المشروبات' },
+  { id: 'fridges', label: 'الثلاجات' },
+  { id: 'marketing', label: 'التسويق' },
+  { id: 'packaging', label: 'البلاستيك والتغليف' },
+  { id: 'print', label: 'المطابع والقرطاسية' },
+  { id: 'tech', label: 'الإنترنت والإلكترونيات' },
+  { id: 'staff', label: 'الموظفون' },
+  { id: 'maintenance', label: 'الصيانة' },
+  { id: 'rent', label: 'الإيجارات والعقود' },
+  { id: 'gov', label: 'رسوم حكومية' },
+  { id: 'ops', label: 'التشغيل' },
+] as const
+
+export type ExpenseSectionId = (typeof EXPENSE_SECTIONS)[number]['id']
+
+export function isExpenseSectionId(value: unknown): value is ExpenseSectionId {
+  return typeof value === 'string' && EXPENSE_SECTIONS.some((section) => section.id === value)
+}
+
 export const EXPENSE_FIELDS = [
-  { key: 'chicken', label: 'الدجاج (البركة)' },
-  { key: 'pepsi', label: 'بيبسي' },
-  { key: 'gas', label: 'الغاز' },
-  { key: 'potato', label: 'البطاطس' },
-  { key: 'fridge1', label: 'الثلاجة (حصن الأغذية)' },
-  { key: 'fridge2', label: 'ثلاجة 2' },
-  { key: 'abuBandar', label: 'مشتريات أبو بندر' },
-  { key: 'wellWater', label: 'مياه آبار' },
-  { key: 'vegetables', label: 'خضار (جنى الرمان)' },
-  { key: 'samuli', label: 'صامولي طيبة' },
-  { key: 'plastic', label: 'بلاستيك ومنظفات' },
-  { key: 'salaries', label: 'رواتب' },
-  { key: 'electricity', label: 'كهرباء' },
-  { key: 'housing', label: 'إيجار سكن عمال' },
+  { key: 'chicken', label: 'الدجاج (البركة)', section: 'food' },
+  { key: 'potato', label: 'البطاطس', section: 'food' },
+  { key: 'abuBandar', label: 'مشتريات أبو بندر', section: 'food' },
+  { key: 'vegetables', label: 'خضار (جنى الرمان)', section: 'food' },
+  { key: 'samuli', label: 'صامولي طيبة', section: 'food' },
+  { key: 'pepsi', label: 'بيبسي', section: 'drinks' },
+  { key: 'wellWater', label: 'مياه آبار', section: 'drinks' },
+  { key: 'fridge1', label: 'الثلاجة (حصن الأغذية)', section: 'fridges' },
+  { key: 'fridge2', label: 'ثلاجة 2', section: 'fridges' },
+  { key: 'plastic', label: 'بلاستيك ومنظفات', section: 'packaging' },
+  { key: 'salaries', label: 'رواتب', section: 'staff' },
+  { key: 'housing', label: 'إيجار سكن عمال', section: 'staff' },
+  { key: 'gas', label: 'الغاز', section: 'ops' },
+  { key: 'electricity', label: 'كهرباء', section: 'ops' },
 ] as const
 
 export type ExpenseKey = (typeof EXPENSE_FIELDS)[number]['key'] | string
@@ -58,12 +79,14 @@ export type ExpenseDay = Record<string, number>
 export type ExtraExpense = {
   id: string
   label: string
+  section?: ExpenseSectionId
 }
 
 export type ExpenseField = {
   key: string
   label: string
   custom: boolean
+  section: ExpenseSectionId
 }
 
 export type BranchData = {
@@ -76,6 +99,7 @@ export type AppData = {
   beirut: BranchData
   extraExpenses: ExtraExpense[]
   expenseLabels: Record<string, string>
+  expenseSections: Record<string, ExpenseSectionId>
   hiddenExpenseKeys: string[]
 }
 
@@ -133,18 +157,34 @@ export function emptyAppData(): AppData {
     beirut: emptyBranch(),
     extraExpenses: [],
     expenseLabels: {},
+    expenseSections: {},
     hiddenExpenseKeys: [],
   }
 }
 
+export function expenseSectionOf(
+  key: string,
+  data: Pick<AppData, 'extraExpenses' | 'expenseSections'>,
+  fallback: ExpenseSectionId = 'ops',
+): ExpenseSectionId {
+  const override = data.expenseSections?.[key]
+  if (isExpenseSectionId(override)) return override
+  const builtin = EXPENSE_FIELDS.find((field) => field.key === key)
+  if (builtin) return builtin.section
+  const extra = (data.extraExpenses ?? []).find((item) => item.id === key)
+  if (extra && isExpenseSectionId(extra.section)) return extra.section
+  return fallback
+}
+
 export function expenseFieldList(
-  data: Pick<AppData, 'extraExpenses' | 'expenseLabels' | 'hiddenExpenseKeys'>,
+  data: Pick<AppData, 'extraExpenses' | 'expenseLabels' | 'expenseSections' | 'hiddenExpenseKeys'>,
 ): ExpenseField[] {
   const hidden = new Set(data.hiddenExpenseKeys ?? [])
   const builtins = EXPENSE_FIELDS.filter((field) => !hidden.has(field.key)).map((field) => ({
     key: field.key,
     label: data.expenseLabels[field.key] || field.label,
     custom: false,
+    section: expenseSectionOf(field.key, data, field.section),
   }))
   const extras = (data.extraExpenses ?? [])
     .filter((item) => !hidden.has(item.id))
@@ -152,8 +192,16 @@ export function expenseFieldList(
       key: item.id,
       label: item.label,
       custom: true,
+      section: expenseSectionOf(item.id, data),
     }))
   return [...builtins, ...extras]
+}
+
+export function groupExpenseFields(fields: ExpenseField[]) {
+  return EXPENSE_SECTIONS.map((section) => ({
+    section,
+    fields: fields.filter((field) => field.section === section.id),
+  }))
 }
 
 export function normalizeSalesDay(raw: unknown): SalesDay {
