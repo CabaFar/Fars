@@ -8,9 +8,9 @@ export function missingFields(inv: InvoiceRecord): string[] {
   if (!inv.supplier.trim()) m.push('المورد')
   if (!inv.date) m.push('التاريخ')
   if (!inv.invoiceNo.trim()) m.push('رقم الفاتورة')
-  if (!(inv.total > 0)) m.push('الإجمالي')
-  if (!(inv.amountExVat > 0)) m.push('المبلغ قبل الضريبة')
-  if (!(inv.vat > 0) && inv.taxStatus === 'valid') m.push('الضريبة')
+  if (inv.total === 0) m.push('الإجمالي')
+  if (inv.amountExVat === 0) m.push('المبلغ قبل الضريبة')
+  if (inv.vat === 0 && inv.taxStatus === 'valid') m.push('الضريبة')
   if (inv.storage === 'none' || (!inv.dataUrl && !inv.storagePath)) m.push('الملف')
   return m
 }
