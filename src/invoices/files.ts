@@ -67,8 +67,9 @@ export async function privateBucketAvailable(): Promise<boolean> {
   const sb = getSupabase()
   if (!sb) return false
   try {
-    const { data, error } = await sb.storage.getBucket(BUCKET)
-    return !error && !!data && data.public === false
+    // getBucket قد يُرفض لغير المشرفين رغم أن الرفع مسموح بالسياسات؛ نختبر الإدراج فعليًا
+    const { error } = await sb.storage.from(BUCKET).list('', { limit: 1 })
+    return !error
   } catch { return false }
 }
 
@@ -77,16 +78,19 @@ export async function privateBucketAvailable(): Promise<boolean> {
  * يرمي خطأ واضحًا بدل فقدان الملف بصمت.
  */
 export async function storeFile(
-  invId: string, date: string, prepared: PreparedFile,
+  invId: string, date: string, prepared: PreparedFile, requireRemote = false,
 ): Promise<Pick<InvoiceRecord, 'storage' | 'storagePath' | 'dataUrl' | 'sizeBytes' | 'mime'>> {
   const sb = getSupabase()
-  if (sb && (await privateBucketAvailable())) {
+  if (sb) {
     const path = `${date.slice(0, 7) || 'undated'}/${invId}.${prepared.ext}`
     const { error } = await sb.storage.from(BUCKET).upload(path, prepared.blob, {
       contentType: prepared.mime, upsert: true,
     })
     if (!error) return { storage: 'supabase', storagePath: path, dataUrl: '', sizeBytes: prepared.sizeBytes, mime: prepared.mime }
+    if (requireRemote) throw new Error(`فشل الرفع للتخزين الخاص: ${error.message}`)
     // عند فشل الرفع نكمل للبديل المضغوط بدل ضياع الفاتورة
+  } else if (requireRemote) {
+    throw new Error('لا اتصال Supabase لحفظ ملف الفاتورة')
   }
   if (prepared.mime === 'application/pdf' && prepared.sizeBytes > MAX_PDF_INLINE) {
     throw new Error('PDF أكبر من 1.5 ميجا ولا يوجد تخزين ملفات سحابي خاص مفعّل بعد. فعّل بكت fars-invoices في Supabase أو ارفع صورة مضغوطة.')

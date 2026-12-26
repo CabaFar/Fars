@@ -63,7 +63,7 @@ export default function App() {
       if (!file) { unmatched++; continue }
       try {
         const prepared = await prepareFile(file)
-        const stored = await storeFile(id, row.date ?? todayIso(), prepared)
+        const stored = await storeFile(id, row.date ?? todayIso(), prepared, true)
         const now = new Date().toISOString()
         next.push({
           id, supplier: row.supplier ?? '', branch: row.branch === 'beirut' ? 'beirut' : 'wasita',
@@ -76,10 +76,16 @@ export default function App() {
           ...stored, createdAt: now, updatedAt: now,
         })
         added++
+        // حفظ تدريجي كل 5 سجلات حتى لا يضيع الكل عند امتلاء التخزين المحلي
+        if (added % 5 === 0) { saveStore({ ...store, invoices: next }); setStore({ ...store, invoices: [...next] }) }
         setImportMsg(`جارٍ الاستيراد… أُضيف ${added} من ${rows.length}`)
-      } catch { failed++ }
+      } catch (e) {
+        failed++
+        if (failed === 1) setImportMsg(`خطأ: ${e instanceof Error ? e.message : 'تعذر الاستيراد'}`)
+      }
     }
-    update({ ...store, invoices: next })
+    try { saveStore({ ...store, invoices: next }); setStore({ ...store, invoices: [...next] }) }
+    catch { setImportMsg('امتلأ التخزين المحلي أثناء الحفظ؛ ما حُفظ تدريجيًا باقٍ، أعد الاستيراد بعد تفريغ مساحة.') ; setBusy(false); return }
     setImportMsg(`انتهى الاستيراد: أُضيف ${added}، تُخطّي مكرر ${skipped}، بلا ملف مطابق ${unmatched}، فشل ${failed}.`)
     setBusy(false)
   }
