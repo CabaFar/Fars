@@ -49,6 +49,10 @@ function emitStatus(): void {
   window.dispatchEvent(new Event('shawarma-cloud-status'))
 }
 
+// ربط افتراضي بمشروع شاورما بسيط: المفتاح publishable عام بطبيعته،
+const DEFAULT_CLOUD_URL = 'https://mzouyhqnaeouvngigggm.supabase.co'
+const DEFAULT_CLOUD_ANON = 'sb_publishable_-PtHDhRC5C2eLn2l6b4ygw_Zq7leUxU'
+
 function envUrl(): string {
   return String(import.meta.env.SHAWARMA_SUPABASE_URL ?? '').trim()
 }
@@ -75,8 +79,8 @@ export function readSavedCloudConfig(): { url: string; anonKey: string } {
 export function getCloudConfig(): { url: string; anonKey: string } {
   const saved = readSavedCloudConfig()
   return {
-    url: (envUrl() || saved.url || fileConfig.url || '').trim().replace(/\/+$/, ''),
-    anonKey: (envAnon() || saved.anonKey || fileConfig.anonKey || '').trim(),
+    url: (envUrl() || saved.url || fileConfig.url || DEFAULT_CLOUD_URL).trim().replace(/\/+$/, ''),
+    anonKey: (envAnon() || saved.anonKey || fileConfig.anonKey || DEFAULT_CLOUD_ANON).trim(),
   }
 }
 
