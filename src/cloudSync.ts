@@ -12,7 +12,7 @@ import {
   type FarsRole,
 } from './accessLogic'
 import { getBrandId } from './brand'
-import { CLOUD_DIRTY_KEY, LOCAL_CHANGE_EVENT } from './notifyChange'
+import { CLOUD_DIRTY_AT_KEY, CLOUD_DIRTY_KEY, LOCAL_CHANGE_EVENT } from './notifyChange'
 
 export const CLOUD_ROW_ID = 'fars'
 export const CLOUD_TABLE = 'fars_dashboard'
@@ -22,6 +22,7 @@ export const CLOUD_ANON_KEY = 'shawarma-supabase-anon'
 export const FARS_DASHBOARD_SQL = FARS_ACCESS_SQL
 
 const PUSH_DELAY_MS = 800
+const CLOUD_BASE_KEY = 'shawarma-cloud-base-updated-at'
 
 type FileConfig = { url?: string; anonKey?: string }
 
@@ -157,9 +158,28 @@ function isDirty(): boolean {
 function clearDirty(): void {
   try {
     localStorage.removeItem(CLOUD_DIRTY_KEY)
+    localStorage.removeItem(CLOUD_DIRTY_AT_KEY)
   } catch {
     /* ignore */
   }
+}
+
+function baseUpdatedAt(): string {
+  return readLocal(CLOUD_BASE_KEY)
+}
+
+function setBaseUpdatedAt(value: string): void {
+  try {
+    if (value) localStorage.setItem(CLOUD_BASE_KEY, value)
+  } catch {
+    /* ignore */
+  }
+}
+
+function sameInstant(a: string, b: string): boolean {
+  const ta = Date.parse(a)
+  const tb = Date.parse(b)
+  return Number.isFinite(ta) && Number.isFinite(tb) && ta === tb
 }
 
 function hasLocalDashboard(): boolean {
@@ -231,11 +251,28 @@ export async function flushCloudPush(): Promise<void> {
   let payload = collectBackup()
   syncing = true
   try {
+    // حماية من الكتابة القديمة: إن تغيرت النسخة السحابية منذ آخر
+    // قراءة/حفظ لهذا الجهاز، أو كانت أحدث من تعديل محلي قديم لم
+    // يُحفظ، يُلغى الدفع وتُحمّل النسخة الأحدث بدل الكتابة فوقها.
+    const remote = await fetchCloudRow()
+    if (remote) {
+      const base = baseUpdatedAt()
+      const dirtyAt = readLocal(CLOUD_DIRTY_AT_KEY)
+      const remoteMs = Date.parse(remote.updatedAt)
+      const staleBase = Boolean(base) && !sameInstant(base, remote.updatedAt)
+      const staleDirty =
+        !base && Boolean(dirtyAt) && Number.isFinite(remoteMs) && remoteMs > Date.parse(dirtyAt)
+      if (staleBase || staleDirty) {
+        restoreForRole(remote.payload)
+        clearDirty()
+        setBaseUpdatedAt(remote.updatedAt)
+        lastSyncedAt = remote.updatedAt
+        throw new Error(
+          'وُجدت نسخة أحدث على الرابط، فأُلغي الحفظ القديم وحُمّلت النسخة الأحدث. أعد إدخال تعديلك الأخير إن لزم.',
+        )
+      }
+    }
     if (currentRole === 'accountant') {
-      // حماية البيانات: دفع المحاسب يدمج المحاسبة/الكاش فقط ويبقي
-      // المخزون والموارد البشرية من النسخة السحابية الحالية كما هي.
-      // إن تعذرت قراءة النسخة السحابية يُلغى الدفع بدل المخاطرة بها.
-      const remote = await fetchCloudRow()
       if (!remote) {
         throw new Error('لا توجد نسخة سحابية للدمج معها. أُلغي الحفظ حمايةً للبيانات.')
       }
@@ -253,20 +290,22 @@ export async function flushCloudPush(): Promise<void> {
   }
   emitStatus()
   try {
+    const pushedAt = new Date().toISOString()
     const res = await fetch(restUrl(url, `${CLOUD_TABLE}?on_conflict=id`), {
       method: 'POST',
       headers: restHeaders(anonKey),
       body: JSON.stringify({
         id: CLOUD_ROW_ID,
         payload,
-        updated_at: new Date().toISOString(),
+        updated_at: pushedAt,
       }),
     })
     const text = await res.text()
     if (!res.ok) throw new Error(explainError(res.status, text))
     clearDirty()
+    setBaseUpdatedAt(pushedAt)
     lastError = null
-    lastSyncedAt = new Date().toISOString()
+    lastSyncedAt = pushedAt
   } catch (err) {
     lastError = err instanceof Error ? err.message : 'تعذر حفظ النسخة على الرابط.'
     throw err
@@ -299,7 +338,8 @@ export async function restoreFromCloud(): Promise<void> {
     restoreForRole(remote.payload)
     clearDirty()
     lastError = null
-    lastSyncedAt = remote.updatedAt || new Date().toISOString()
+    setBaseUpdatedAt(remote.updatedAt)
+      lastSyncedAt = remote.updatedAt || new Date().toISOString()
   } catch (err) {
     lastError = err instanceof Error ? err.message : 'تعذر استعادة النسخة من Supabase.'
     throw err
@@ -320,6 +360,7 @@ async function hydrateFromCloud(): Promise<void> {
     if (remote && isDirty() && !hasLocalDashboard()) {
       restoreForRole(remote.payload)
       clearDirty()
+      setBaseUpdatedAt(remote.updatedAt)
       lastSyncedAt = remote.updatedAt || new Date().toISOString()
       lastError = null
       ready = true
@@ -332,6 +373,7 @@ async function hydrateFromCloud(): Promise<void> {
     }
     if (remote) {
       restoreForRole(remote.payload)
+      setBaseUpdatedAt(remote.updatedAt)
       lastSyncedAt = remote.updatedAt || new Date().toISOString()
       lastError = null
     } else if (hasLocalDashboard()) {
