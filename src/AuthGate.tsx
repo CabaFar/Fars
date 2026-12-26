@@ -70,6 +70,8 @@ export default function AuthGate({
   const [user, setUser] = useState<SignedInUser | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in')
+  const [recovering, setRecovering] = useState(false)
+  const [newPassword, setNewPassword] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -140,7 +142,8 @@ export default function AuthGate({
         setStatus('no-config')
         return
       }
-      const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+        if (event === 'PASSWORD_RECOVERY') { setRecovering(true); setStatus('signed-out'); return }
         if (cancelled) return
         if (nextSession) {
           setCloudAccessToken(nextSession.access_token)
@@ -236,6 +239,36 @@ export default function AuthGate({
     } finally {
       setSubmitting(false)
     }
+  }
+
+
+  async function handleResetRequest() {
+    const supabase = getSupabase()
+    if (!supabase) { setStatus('no-config'); return }
+    if (!email.trim()) { setError('أدخل بريدك الإلكتروني أولًا ثم اضغط نسيت كلمة المرور.'); return }
+    setSubmitting(true); setError(null); setNotice(null)
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${window.location.origin}/Fars/`,
+      })
+      if (resetError) { setError(arabicAuthError(resetError.message)); return }
+      setNotice('أرسلنا رابط إعادة تعيين كلمة المرور إلى بريدك إن كان مسجلًا. افتح الرابط وعيّن كلمة مرور جديدة.')
+    } finally { setSubmitting(false) }
+  }
+
+  async function handleNewPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const supabase = getSupabase()
+    if (!supabase) return
+    setSubmitting(true); setError(null)
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword })
+      if (updateError) { setError(arabicAuthError(updateError.message)); return }
+      setNewPassword(''); setRecovering(false)
+      setNotice('تم تعيين كلمة المرور الجديدة. سجّل الدخول بها الآن.')
+      await supabase.auth.signOut()
+      setStatus('signed-out')
+    } finally { setSubmitting(false) }
   }
 
   async function handleSignOut() {
@@ -411,6 +444,25 @@ export default function AuthGate({
     )
   }
 
+  if (recovering) {
+    return (
+      <main className="auth-gate" dir="rtl" lang="ar">
+        <section className="auth-card">
+          <h1 className="auth-title">تعيين كلمة مرور جديدة</h1>
+          <p className="auth-subtitle">أدخل كلمة المرور الجديدة لحسابك في شاورما بسيط.</p>
+          <form className="auth-form" onSubmit={(event) => void handleNewPassword(event)}>
+            <label className="auth-label">
+              كلمة المرور الجديدة
+              <input className="auth-input" type="password" autoComplete="new-password" dir="ltr" required minLength={6} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={submitting} />
+            </label>
+            {error && <p className="auth-form-error" role="alert">{error}</p>}
+            <button type="submit" className="auth-submit" disabled={submitting}>{submitting ? 'جارٍ التنفيذ…' : 'حفظ كلمة المرور الجديدة'}</button>
+          </form>
+        </section>
+      </main>
+    )
+  }
+
   return (
     <main className="auth-gate" dir="rtl" lang="ar">
       <section className="auth-card">
@@ -474,6 +526,11 @@ export default function AuthGate({
           >
             {mode === 'sign-in' ? 'محاسب جديد؟ إنشاء حساب' : 'لديك حساب؟ تسجيل الدخول'}
           </button>
+          {mode === 'sign-in' && (
+            <button type="button" className="auth-switch" disabled={submitting} onClick={() => void handleResetRequest()}>
+              نسيت كلمة المرور؟ إرسال رابط الاستعادة
+            </button>
+          )}
         </form>
       </section>
     </main>
