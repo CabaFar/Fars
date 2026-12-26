@@ -17,7 +17,7 @@ export type Employee = {
   salary: number
   nationality?: string
   branch?: EmployeeBranch
-  /** وين يداوم: مكان/موقع الدوام نصيًا */
+  /** الفرع: مكان/موقع الدوام نصيًا */
   workLocation?: string
   hireDate?: string
   allowances?: number

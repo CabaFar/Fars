@@ -229,7 +229,7 @@ function HrApp() {
   const updateEmp = (id: string, patch: Partial<Employee>) =>
     setEmployees((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)))
   const exportCsv = () => {
-    const rows = [['الموظف','وين يداوم','الأساسي','البدلات','الإضافي','السلف','الخصومات','الصافي','حالة الدفع','تاريخ الدفع'],
+    const rows = [['الموظف','الفرع','الأساسي','البدلات','الإضافي','السلف','الخصومات','الصافي','حالة الدفع','تاريخ الدفع'],
       ...payroll.map(r => [r.employee.name, workLocationOf(r.employee), r.basic, r.allowances, r.overtime, r.advances, r.deductions, r.net, r.employee.payStatus === 'paid' ? 'مدفوع' : 'غير مدفوع', r.employee.payDate || ''])]
     const csv = '\uFEFF' + rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n')
     const a = document.createElement('a')
@@ -300,7 +300,7 @@ function HrApp() {
       <section className="hr-sheet" aria-label="تنبيهات انتهاء الوثائق">
         <div className="hr-sheet-head"><h2>تنبيهات انتهاء الوثائق</h2><p>منتهية أو تنتهي خلال 60 يومًا (تنبيه عند 60 و30 و7 أيام)</p></div>
         {alerts.length === 0 ? <p className="hr-empty">لا وثائق منتهية أو قرب الانتهاء خلال 60 يومًا.</p> : (
-          <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>وين يداوم</th><th>الوثيقة</th><th>تاريخ الانتهاء</th><th>المتبقي</th></tr></thead>
+          <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>الفرع</th><th>الوثيقة</th><th>تاريخ الانتهاء</th><th>المتبقي</th></tr></thead>
           <tbody>{alerts.map((a,i)=>(<tr key={i}><td><strong>{a.employee.name}</strong></td><td>{workLocationOf(a.employee)}</td><td>{a.doc}</td><td>{formatDateAr(a.date)}</td><td>{a.daysLeft < 0 ? `منتهية منذ ${Math.abs(a.daysLeft)} يوم` : `${a.daysLeft} يوم`}</td></tr>))}</tbody></table></div>)}
       </section>
       <section className="hr-pay-split" aria-label="إجمالي الرواتب حسب طريقة الصرف">
@@ -385,8 +385,8 @@ function HrApp() {
           placeholder="بحث بالاسم أو المسمى الوظيفي..."
           aria-label="بحث عن موظف"
         />
-        {isFars && (<select value={branchFilter} onChange={(e)=>setBranchFilter(e.target.value as typeof branchFilter)} aria-label="فلترة وين يداوم">
-          <option value="all">وين يداوم: الكل</option><option value="wasita">الوسيطاء</option><option value="beirut">بيروت (الخزامى)</option><option value="unset">غير محدد</option>
+        {isFars && (<select value={branchFilter} onChange={(e)=>setBranchFilter(e.target.value as typeof branchFilter)} aria-label="فلترة الفرع">
+          <option value="all">الفرع: الكل</option><option value="wasita">الوسيطاء</option><option value="beirut">بيروت (الخزامى)</option><option value="unset">غير محدد</option>
         </select>)}
         <button type="button" className="hr-add" onClick={openAdd}>
           إضافة موظف
@@ -406,7 +406,7 @@ function HrApp() {
             <thead>
               <tr>
                 <th>اسم الموظف</th>
-                <th>وين يداوم</th>
+                <th>الفرع</th>
                 <th>المسمى الوظيفي</th>
                 <th>الراتب الشهري</th>
                 <th>أيام الدوام</th>
@@ -506,7 +506,7 @@ function HrApp() {
           {isFars && <button type="button" onClick={() => postPayroll('wasita')}>ترحيل رواتب الوسيطاء للمحاسبة</button>}
           {isFars && <button type="button" onClick={() => postPayroll('beirut')}>ترحيل رواتب بيروت للمحاسبة</button>}
         </div>
-        <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>وين يداوم</th><th>الأساسي</th><th>البدلات</th><th>الإضافي</th><th>السلف</th><th>الخصومات</th><th>الصافي</th><th>حالة الدفع</th><th>تاريخ الدفع</th></tr></thead>
+        <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>الفرع</th><th>الأساسي</th><th>البدلات</th><th>الإضافي</th><th>السلف</th><th>الخصومات</th><th>الصافي</th><th>حالة الدفع</th><th>تاريخ الدفع</th></tr></thead>
         <tbody>{payroll.map(r=>(<tr key={r.employee.id}><td><strong>{r.employee.name}</strong></td><td>{workLocationOf(r.employee)}</td><td>{formatMoney(r.basic)}</td><td>{formatMoney(r.allowances)}</td>
           <td><input type="number" min="0" step="0.01" value={r.employee.overtime || ''} onChange={e=>updateEmp(r.employee.id,{overtime:parseNum(e.target.value)})} aria-label="الإضافي المتفق عليه" /></td>
           <td>{formatMoney(r.advances)}</td><td>{formatMoney(r.deductions)}</td><td><strong>{formatMoney(r.net)}</strong></td>
@@ -523,7 +523,7 @@ function HrApp() {
 
       <section className="hr-sheet" aria-label="تقارير الموارد البشرية">
         <div className="hr-sheet-head"><h2>تقارير</h2><p>تكلفة عمالة الشهر من المسير، ومستحقات نهاية الخدمة تقريبية فقط</p></div>
-        <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>وين يداوم</th><th>سنوات الخدمة</th><th>نهاية خدمة تقريبية</th><th>رصيد الإجازة</th><th>المستخدم</th><th>المتبقي</th><th>العهدة</th></tr></thead>
+        <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>الفرع</th><th>سنوات الخدمة</th><th>نهاية خدمة تقريبية</th><th>رصيد الإجازة</th><th>المستخدم</th><th>المتبقي</th><th>العهدة</th></tr></thead>
         <tbody>{visible.map(emp=>{const used=usedLeaveDays(store.leaves??[],emp.id,year);return(<tr key={emp.id}><td><strong>{emp.name}</strong></td><td>{workLocationOf(emp)}</td><td>{serviceYears(emp)}</td><td>{formatMoney(endOfServiceApprox(emp))} ر.س</td><td>{emp.annualLeaveDays ?? 21}</td><td>{used}</td><td>{(emp.annualLeaveDays ?? 21)-used}</td><td className="note-cell">{emp.custody || '—'}</td></tr>)})}</tbody></table></div>
       </section>
 
@@ -707,7 +707,7 @@ function EmployeeDialog({
               onChange={(e) => setField('deductionNote', e.target.value)}
             />
           </label>
-          <label><span>وين يداوم (الفرع)</span>
+          <label><span>الفرع</span>
             <select value={form.branch || ''} onChange={(e)=>setField('branch', e.target.value as Employee['branch'])}>
               <option value="">غير محدد</option><option value="wasita">فرع الوسيطاء</option><option value="beirut">فرع بيروت (الخزامى)</option>
             </select></label>
