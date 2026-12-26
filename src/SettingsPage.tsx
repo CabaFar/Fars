@@ -47,7 +47,7 @@ export default function SettingsPage({ ownerEmail, setupRequired, onClose }: Pro
       await upsertAccountant(email)
       setAccountantEmail('')
       setNotice(
-        'تم تفعيل بريد المحاسب. يرى المحاسبة والكاش وتطبيقات التوصيل فقط. أنشئ حسابه من Supabase ← Authentication ← Add user بنفس البريد، أو ليُنشئه بنفسه من «إنشاء حساب» في شاشة الدخول إن كان التسجيل مفعّلًا.',
+        'تم تفعيل بريد المحاسب. يرى المحاسبة والكاش وتطبيقات التوصيل والفواتير فقط. أنشئ حسابه من Supabase ← Authentication ← Add user بنفس البريد، أو ليُنشئه بنفسه من «إنشاء حساب» في شاشة الدخول إن كان التسجيل مفعّلًا.',
       )
       await reload()
     } catch (err) {
@@ -130,7 +130,7 @@ export default function SettingsPage({ ownerEmail, setupRequired, onClose }: Pro
         <section className="settings-card" aria-label="مستخدم المحاسب">
           <h2>مستخدم المحاسب</h2>
           <p>
-            المحاسب المفعّل يرى <strong>المحاسبة والكاش وتطبيقات التوصيل فقط</strong>؛ المخزون والموارد
+            المحاسب المفعّل يرى <strong>المحاسبة والكاش وتطبيقات التوصيل والفواتير فقط</strong>؛ المخزون والموارد
             البشرية والإعدادات محجوبة عنه، ولو فتح رابطهما مباشرة تظهر له شاشة عدم
             صلاحية دون بيانات. إيقافه هنا يقطع وصوله للبيانات السحابية أيضًا.
           </p>

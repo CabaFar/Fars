@@ -150,6 +150,7 @@ function CashApp() {
           </a>
           <a href="./inventory.html">المخزون</a>
           <a href="./hr.html">الموارد البشرية</a>
+          {!singleBranch && <a href="./invoices.html">الفواتير</a>}
           <a href="./delivery.html">تطبيقات التوصيل</a>
           <a href="./quality.html">الجودة والصيانة</a>
         </nav>

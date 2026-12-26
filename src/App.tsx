@@ -32,6 +32,8 @@ import {
 import { BackupBar } from './BackupBar'
 import { branchLabel, getBrand, isSingleBranch, visibleBranches } from './brand'
 import { loadData, saveData } from './storage'
+import { InvoiceAttach } from './invoices/Attach'
+import './invoices/invoices.css'
 
 type Tab = 'sales' | 'expenses' | 'summary'
 
@@ -286,6 +288,7 @@ function App() {
           <a href="./cash.html">الكاش</a>
           <a href="./inventory.html">المخزون</a>
           <a href="./hr.html">الموارد البشرية</a>
+          {!singleBranch && <a href="./invoices.html">الفواتير</a>}
           <a href="./delivery.html">تطبيقات التوصيل</a>
           <a href="./quality.html">الجودة والصيانة</a>
         </nav>
@@ -680,6 +683,7 @@ function App() {
                             }
                             showBoth
                             showDelete
+                            invoiceAttach={{ branch, date: key, categoryKey: field.key, categoryLabel: field.label, entryAmount: Number(expenses[field.key] || 0) }}
                             onChange={(value) => updateExpense(field.key, value)}
                             onEdit={() => openEditExpense(field)}
                             onDelete={() => removeExpenseField(field)}
@@ -1081,7 +1085,9 @@ function ExpenseItemCard({
   onEdit,
   onDelete,
   parseNum,
+  invoiceAttach,
 }: {
+  invoiceAttach?: { branch: BranchId; date: string; categoryKey: string; categoryLabel: string; entryAmount: number }
   field: ExpenseField
   value: number | string
   monthTotal: number
@@ -1136,6 +1142,7 @@ function ExpenseItemCard({
         placeholder="0"
         onChange={(e) => onChange(parseNum(e.target.value))}
       />
+      {invoiceAttach && <InvoiceAttach {...invoiceAttach} />}
     </label>
   )
 }

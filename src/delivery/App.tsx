@@ -103,6 +103,7 @@ export default function App() {
         <nav className="q-nav" aria-label="صفحات النظام">
           <a href="./">المحاسبة</a>
           <a href="./cash.html">الكاش</a>
+          <a href="./invoices.html">الفواتير</a>
           <a className="current" href="./delivery.html">تطبيقات التوصيل</a>
           <a href="./inventory.html">المخزون</a>
           <a href="./hr.html">الموارد البشرية</a>

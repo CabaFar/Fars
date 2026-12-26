@@ -360,7 +360,7 @@ export default function AuthGate({
           <section className="auth-card">
             <h1 className="auth-title">لا توجد صلاحية</h1>
             <p className="auth-subtitle">
-              هذه الصفحة غير متاحة لحساب المحاسب. المتاح لك: المحاسبة والكاش وتطبيقات التوصيل فقط.
+              هذه الصفحة غير متاحة لحساب المحاسب. المتاح لك: المحاسبة والكاش وتطبيقات التوصيل والفواتير فقط.
             </p>
             <div className="auth-links">
               <a href="./">المحاسبة</a>
