@@ -35,6 +35,54 @@ export default function App() {
   const [showSql, setShowSql] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const pendingFile = useRef<File | null>(null)
+  const [importMsg, setImportMsg] = useState('')
+  const importMeta = useRef<unknown[] | null>(null)
+  const importFiles = useRef<File[]>([])
+
+  type ImportRow = {
+    seq: number; file: string; supplier?: string; branch?: string; date?: string
+    invoiceNo?: string; amountExVat?: number; vat?: number; total?: number
+    category?: string; taxStatus?: string; notes?: string
+  }
+  /** استيراد جماعي: ملف بيانات JSON + ملفات الفواتير، مطابقة باسم الملف أو رقم التسلسل، دون تكرار */
+  async function runImport() {
+    const rows = (importMeta.current ?? []) as ImportRow[]
+    if (!rows.length || !importFiles.current.length) {
+      setImportMsg('اختر ملف البيانات JSON وملفات الفواتير أولًا.')
+      return
+    }
+    setBusy(true)
+    let added = 0; let skipped = 0; let unmatched = 0; let failed = 0
+    const next = [...store.invoices]
+    const byName = new Map(importFiles.current.map((f) => [f.name, f]))
+    for (const row of rows) {
+      const id = `inv-import-${row.seq}-${(row.date ?? '').replace(/-/g, '')}`
+      if (next.some((i) => i.id === id)) { skipped++; continue }
+      const file = byName.get(row.file)
+        ?? importFiles.current.find((f) => f.name.includes(`-${row.seq}-`))
+      if (!file) { unmatched++; continue }
+      try {
+        const prepared = await prepareFile(file)
+        const stored = await storeFile(id, row.date ?? todayIso(), prepared)
+        const now = new Date().toISOString()
+        next.push({
+          id, supplier: row.supplier ?? '', branch: row.branch === 'beirut' ? 'beirut' : 'wasita',
+          date: row.date ?? todayIso(), invoiceNo: row.invoiceNo ?? '',
+          amountExVat: Number(row.amountExVat) || 0, vat: Number(row.vat) || 0,
+          total: Number(row.total) || 0, category: row.category ?? '', categoryKey: '',
+          entryKey: '', entryAmount: 0,
+          taxStatus: row.taxStatus === 'valid' || row.taxStatus === 'invalid' ? row.taxStatus : 'incomplete',
+          notes: row.notes ?? '', fileName: file.name, originalSizeBytes: prepared.originalSizeBytes,
+          ...stored, createdAt: now, updatedAt: now,
+        })
+        added++
+        setImportMsg(`جارٍ الاستيراد… أُضيف ${added} من ${rows.length}`)
+      } catch { failed++ }
+    }
+    update({ ...store, invoices: next })
+    setImportMsg(`انتهى الاستيراد: أُضيف ${added}، تُخطّي مكرر ${skipped}، بلا ملف مطابق ${unmatched}، فشل ${failed}.`)
+    setBusy(false)
+  }
 
   if (bucket === null) void privateBucketAvailable().then(setBucket)
 
@@ -166,6 +214,31 @@ export default function App() {
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="بحث: مورد، رقم فاتورة، تصنيف…" />
         </div>
         <p>المعروض: {t.count} فاتورة · إجمالي {fmt(t.total)} · قبل الضريبة {fmt(t.exVat)} · ضريبة {fmt(t.vat)} · مدخلة صالحة {fmt(t.inputVat)}</p>
+        <div className="q-form">
+          <label>استيراد جماعي — ملف البيانات JSON
+            <input type="file" accept="application/json,.json" aria-label="ملف بيانات الاستيراد"
+              onChange={async (e) => {
+                const f = e.target.files?.[0]
+                if (!f) return
+                try {
+                  const parsed = JSON.parse(await f.text()) as unknown
+                  importMeta.current = Array.isArray(parsed) ? parsed : []
+                  setImportMsg(`بيانات جاهزة: ${importMeta.current.length} سجلًا. اختر ملفات الفواتير ثم ابدأ الاستيراد.`)
+                } catch { setImportMsg('تعذر قراءة ملف البيانات JSON.') }
+              }} />
+          </label>
+          <label>استيراد جماعي — ملفات الفواتير (صور/PDF)
+            <input type="file" multiple accept="image/*,application/pdf" aria-label="ملفات فواتير الاستيراد"
+              onChange={(e) => {
+                importFiles.current = [...(e.target.files ?? [])]
+                setImportMsg(`ملفات مختارة: ${importFiles.current.length}.`)
+              }} />
+          </label>
+          <div className="q-actions wide">
+            <button type="button" disabled={busy} onClick={() => void runImport()}>{busy ? 'جارٍ الاستيراد…' : 'بدء الاستيراد الجماعي'}</button>
+            {importMsg && <span role="status">{importMsg}</span>}
+          </div>
+        </div>
 
         {form && (
           <div className="q-form">
