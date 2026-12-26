@@ -25,11 +25,23 @@ type AuthStatus =
   | 'signed-in'
   | 'no-access'
   | 'forbidden'
+  | 'otp'
 
 type SignedInUser = {
   email: string
   role: FarsRole
   setupRequired: boolean
+}
+
+const OTP_TRUST_MS = 30 * 24 * 60 * 60 * 1000
+function deviceVerified(email: string): boolean {
+  try {
+    const at = Number(localStorage.getItem(`fars-email-verified:${email.toLowerCase()}`) || 0)
+    return at > 0 && Date.now() - at < OTP_TRUST_MS
+  } catch { return false }
+}
+function markDeviceVerified(email: string) {
+  try { localStorage.setItem(`fars-email-verified:${email.toLowerCase()}`, String(Date.now())) } catch { /* ignore */ }
 }
 
 function arabicAuthError(message: string): string {
@@ -78,6 +90,9 @@ export default function AuthGate({
   const [notice, setNotice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
+  const [otpCode, setOtpCode] = useState('')
+  const [otpEmail, setOtpEmail] = useState('')
+  const otpSentRef = useRef(false)
   const saved = readSavedCloudConfig()
   const [configUrl, setConfigUrl] = useState(saved.url)
   const [configKey, setConfigKey] = useState(saved.anonKey)
@@ -104,6 +119,22 @@ export default function AuthGate({
 
     async function enter(session: Session) {
       const sessionEmail = session.user.email ?? ''
+      if (sessionEmail && !deviceVerified(sessionEmail)) {
+        // كلمة المرور صحيحة؛ لا تُحمّل أي بيانات قبل كود التحقق بالإيميل
+        setCloudAuthorized(false)
+        setOtpEmail(sessionEmail)
+        if (!cancelled) setStatus('otp')
+        if (!otpSentRef.current) {
+          otpSentRef.current = true
+          const supabase = getSupabase()
+          const { error: otpError } = supabase
+            ? await supabase.auth.signInWithOtp({ email: sessionEmail, options: { shouldCreateUser: false } })
+            : { error: new Error('no client') }
+          if (otpError && !cancelled) setError(arabicAuthError(otpError.message))
+          else if (!cancelled) setNotice(`أرسلنا كود تحقق إلى ${sessionEmail}. أدخله لإكمال الدخول.`)
+        }
+        return
+      }
       setCloudAccessToken(session.access_token)
       if (!cancelled) setStatus('preparing')
       const access = await fetchAccess(sessionEmail)
@@ -150,7 +181,8 @@ export default function AuthGate({
           if (
             statusRef.current === 'signed-out' ||
             statusRef.current === 'checking' ||
-            statusRef.current === 'no-access'
+            statusRef.current === 'no-access' ||
+            statusRef.current === 'otp'
           ) {
             void enter(nextSession)
           }
@@ -271,6 +303,38 @@ export default function AuthGate({
     } finally { setSubmitting(false) }
   }
 
+  async function handleOtp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const supabase = getSupabase()
+    if (!supabase || !otpEmail) return
+    setSubmitting(true); setError(null)
+    try {
+      const { data, error: otpError } = await supabase.auth.verifyOtp({
+        email: otpEmail, token: otpCode.trim(), type: 'email',
+      })
+      if (otpError || !data.session) {
+        setError('الكود غير صحيح أو منتهي. تحقق منه أو اطلب كودًا جديدًا.')
+        return
+      }
+      markDeviceVerified(otpEmail)
+      setOtpCode('')
+      window.location.reload()
+    } finally { setSubmitting(false) }
+  }
+
+  async function handleResendOtp() {
+    const supabase = getSupabase()
+    if (!supabase || !otpEmail) return
+    setSubmitting(true); setError(null)
+    try {
+      const { error: otpError } = await supabase.auth.signInWithOtp({
+        email: otpEmail, options: { shouldCreateUser: false },
+      })
+      if (otpError) { setError(arabicAuthError(otpError.message)); return }
+      setNotice(`أرسلنا كودًا جديدًا إلى ${otpEmail}.`)
+    } finally { setSubmitting(false) }
+  }
+
   async function handleSignOut() {
     const supabase = getSupabase()
     if (!supabase) return
@@ -283,6 +347,7 @@ export default function AuthGate({
       setUser(null)
       setShowSettings(false)
       preparedRef.current = false
+      otpSentRef.current = false
       setStatus('signed-out')
     } finally {
       setSigningOut(false)
@@ -438,6 +503,31 @@ export default function AuthGate({
             <button type="submit" className="auth-submit">
               حفظ الربط والمتابعة
             </button>
+          </form>
+        </section>
+      </main>
+    )
+  }
+
+  if (status === 'otp') {
+    return (
+      <main className="auth-gate" dir="rtl" lang="ar">
+        <section className="auth-card">
+          <h1 className="auth-title">كود التحقق</h1>
+          <p className="auth-subtitle">
+            كلمة المرور صحيحة. أدخل الكود المرسل إلى <span dir="ltr">{otpEmail}</span> لإكمال الدخول.
+            يُطلب الكود مرة كل 30 يومًا على هذا الجهاز.
+          </p>
+          <form className="auth-form" onSubmit={(event) => void handleOtp(event)}>
+            <label className="auth-label">
+              كود التحقق
+              <input className="auth-input" type="text" inputMode="numeric" autoComplete="one-time-code" dir="ltr" required minLength={6} maxLength={10} value={otpCode} onChange={(event) => setOtpCode(event.target.value)} disabled={submitting} />
+            </label>
+            {notice && <p className="auth-form-notice" role="status">{notice}</p>}
+            {error && <p className="auth-form-error" role="alert">{error}</p>}
+            <button type="submit" className="auth-submit" disabled={submitting}>{submitting ? 'جارٍ التحقق…' : 'تحقق ودخول'}</button>
+            <button type="button" className="auth-switch" disabled={submitting} onClick={() => void handleResendOtp()}>إعادة إرسال الكود</button>
+            <button type="button" className="auth-switch" disabled={signingOut} onClick={() => void handleSignOut()}>تسجيل الخروج</button>
           </form>
         </section>
       </main>
