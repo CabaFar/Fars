@@ -1,4 +1,5 @@
 import { getBrand, storageKey } from './brand'
+import { ACCOUNTING_STORE_KEY, CASH_STORE_KEY, HR_STORE_KEY } from './accessLogic'
 import { accountingStorageKey } from './storage'
 import { cashStorageKey } from './cash/storage'
 import { hrStorageKey } from './hr/storage'
@@ -35,12 +36,7 @@ function parseStored(raw: string | null): unknown {
 }
 
 function baseKeys(): string[] {
-  return [
-    'shawarma-accounting-aug-2026-v1',
-    'daily-cash-ledger-aug-2026-v1',
-    'shawarma-hr-employees-v1',
-    ...INVENTORY_BASE_KEYS,
-  ]
+  return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, HR_STORE_KEY, ...INVENTORY_BASE_KEYS]
 }
 
 function readStore(stores: Record<string, unknown>, base: string): { found: boolean; value: unknown } {
@@ -150,4 +146,19 @@ export function restoreBackup(parsed: unknown): RestoreKind {
   if (kind === 'full') restoreFull(parsed)
   else restoreInventory(parsed)
   return kind
+}
+
+/**
+ * استعادة انتقائية: تكتب مفاتيح stores المسموحة فقط (للمحاسب: المحاسبة
+ * والكاش) دون لمس المخزون أو الموارد البشرية محليًا.
+ */
+export function restoreBackupStores(parsed: unknown, allowedBases: string[]): void {
+  if (!isRecord(parsed) || parsed.kind !== FULL_BACKUP_KIND || !isRecord(parsed.stores)) {
+    throw new Error('invalid-backup')
+  }
+  for (const base of allowedBases) {
+    const hit = readStore(parsed.stores, base)
+    if (!hit.found) continue
+    writeValue(storageKey(base), hit.value)
+  }
 }

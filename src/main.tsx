@@ -3,4 +3,4 @@ import { bootApp } from './bootApp'
 import './theme.css'
 import './index.css'
 
-bootApp(App)
+bootApp(App, 'accounting')

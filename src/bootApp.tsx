@@ -1,15 +1,16 @@
 import { StrictMode, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
+import AuthGate from './AuthGate'
+import type { FarsPage } from './accessLogic'
 import { applyBrand } from './brand'
-import { prepareCloud } from './cloudSync'
 
-export function bootApp(App: ComponentType): void {
+export function bootApp(App: ComponentType, page: FarsPage = 'accounting'): void {
   applyBrand()
-  void prepareCloud().finally(() => {
-    createRoot(document.getElementById('root')!).render(
-      <StrictMode>
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <AuthGate page={page}>
         <App />
-      </StrictMode>,
-    )
-  })
+      </AuthGate>
+    </StrictMode>,
+  )
 }

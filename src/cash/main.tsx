@@ -3,4 +3,4 @@ import CashApp from './App'
 import '../theme.css'
 import './cash.css'
 
-bootApp(CashApp)
+bootApp(CashApp, 'cash')

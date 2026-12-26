@@ -1,4 +1,16 @@
-import { FULL_BACKUP_KIND, collectBackup, restoreBackup, type FullBackup } from './backup'
+import {
+  FULL_BACKUP_KIND,
+  collectBackup,
+  restoreBackup,
+  restoreBackupStores,
+  type FullBackup,
+} from './backup'
+import {
+  FARS_ACCESS_SQL,
+  allowedStoreKeys,
+  mergeAccountantStores,
+  type FarsRole,
+} from './accessLogic'
 import { getBrandId } from './brand'
 import { CLOUD_DIRTY_KEY, LOCAL_CHANGE_EVENT } from './notifyChange'
 
@@ -7,33 +19,7 @@ export const CLOUD_TABLE = 'fars_dashboard'
 export const CLOUD_URL_KEY = 'shawarma-supabase-url'
 export const CLOUD_ANON_KEY = 'shawarma-supabase-anon'
 
-export const FARS_DASHBOARD_SQL = `create table if not exists public.fars_dashboard (
-  id text primary key,
-  payload jsonb not null default '{}'::jsonb,
-  updated_at timestamptz not null default now()
-);
-
-alter table public.fars_dashboard enable row level security;
-
-drop policy if exists "fars_dashboard_anon_read" on public.fars_dashboard;
-create policy "fars_dashboard_anon_read"
-  on public.fars_dashboard for select
-  to anon
-  using (id = 'fars');
-
-drop policy if exists "fars_dashboard_anon_insert" on public.fars_dashboard;
-create policy "fars_dashboard_anon_insert"
-  on public.fars_dashboard for insert
-  to anon
-  with check (id = 'fars');
-
-drop policy if exists "fars_dashboard_anon_update" on public.fars_dashboard;
-create policy "fars_dashboard_anon_update"
-  on public.fars_dashboard for update
-  to anon
-  using (id = 'fars')
-  with check (id = 'fars');
-`
+export const FARS_DASHBOARD_SQL = FARS_ACCESS_SQL
 
 const PUSH_DELAY_MS = 800
 
@@ -49,6 +35,9 @@ export type CloudStatus = {
 }
 
 let fileConfig: FileConfig = {}
+let accessToken: string | null = null
+let authorized = false
+let currentRole: FarsRole | null = null
 let ready = false
 let syncing = false
 let lastError: string | null = null
@@ -119,9 +108,42 @@ export function subscribeCloudStatus(onChange: () => void): () => void {
 export function saveCloudConfig(url: string, anonKey: string): void {
   localStorage.setItem(CLOUD_URL_KEY, url.trim().replace(/\/+$/, ''))
   localStorage.setItem(CLOUD_ANON_KEY, anonKey.trim())
+  accessToken = null
+  authorized = false
+  currentRole = null
   ready = false
   lastError = null
   emitStatus()
+}
+
+/** جلسة تسجيل الدخول: تُضبط من بوابة الدخول، والمزامنة لا تعمل قبلها لعلامة fars. */
+export function setCloudAccessToken(token: string | null): void {
+  accessToken = token
+}
+
+export function setCloudAuthorized(value: boolean): void {
+  authorized = value
+}
+
+export function cloudAuthorized(): boolean {
+  return authorized
+}
+
+/** دور المستخدم المسجل: يحدد نطاق الاستعادة والدفع (المحاسب لا يلمس المخزون/الموارد). */
+export function setCloudRole(role: FarsRole | null): void {
+  currentRole = role
+}
+
+export function cloudRole(): FarsRole | null {
+  return currentRole
+}
+
+function restoreForRole(payload: FullBackup): void {
+  if (currentRole === 'accountant') {
+    restoreBackupStores(payload, allowedStoreKeys('accountant'))
+  } else {
+    restoreBackup(payload)
+  }
 }
 
 function isDirty(): boolean {
@@ -154,7 +176,7 @@ function isFullBackup(value: unknown): value is FullBackup {
 function restHeaders(anonKey: string): HeadersInit {
   return {
     apikey: anonKey,
-    Authorization: `Bearer ${anonKey}`,
+    Authorization: `Bearer ${accessToken ?? anonKey}`,
     'Content-Type': 'application/json',
     Prefer: 'return=representation,resolution=merge-duplicates',
   }
@@ -174,7 +196,7 @@ function explainError(status: number, body: string): string {
   return 'تعذر الاتصال بـ Supabase. تحقق من الرابط والمفتاح.'
 }
 
-async function loadFileConfig(): Promise<void> {
+export async function loadCloudFileConfig(): Promise<void> {
   try {
     const res = await fetch(`${import.meta.env.BASE_URL}cloud.json`, { cache: 'no-store' })
     if (!res.ok) return
@@ -200,10 +222,31 @@ async function fetchCloudRow(): Promise<{ payload: FullBackup; updatedAt: string
 }
 
 export async function flushCloudPush(): Promise<void> {
-  if (!cloudEnabled() || !cloudConfigured()) return
+  if (!cloudEnabled() || !cloudConfigured() || !authorized) return
   const { url, anonKey } = getCloudConfig()
-  const payload = collectBackup()
+  let payload = collectBackup()
   syncing = true
+  try {
+    if (currentRole === 'accountant') {
+      // حماية البيانات: دفع المحاسب يدمج المحاسبة/الكاش فقط ويبقي
+      // المخزون والموارد البشرية من النسخة السحابية الحالية كما هي.
+      // إن تعذرت قراءة النسخة السحابية يُلغى الدفع بدل المخاطرة بها.
+      const remote = await fetchCloudRow()
+      if (!remote) {
+        throw new Error('لا توجد نسخة سحابية للدمج معها. أُلغي الحفظ حمايةً للبيانات.')
+      }
+      payload = {
+        ...remote.payload,
+        exportedAt: new Date().toISOString(),
+        stores: mergeAccountantStores(payload.stores, remote.payload.stores),
+      }
+    }
+  } catch (err) {
+    syncing = false
+    lastError = err instanceof Error ? err.message : 'تعذر حفظ النسخة على الرابط.'
+    emitStatus()
+    throw err
+  }
   emitStatus()
   try {
     const res = await fetch(restUrl(url, `${CLOUD_TABLE}?on_conflict=id`), {
@@ -242,13 +285,14 @@ export function scheduleCloudPush(): void {
 
 export async function restoreFromCloud(): Promise<void> {
   if (!cloudEnabled()) throw new Error('الاستعادة من السحابة متاحة لشاورما البسيط فقط.')
+  if (!authorized) throw new Error('سجّل الدخول أولاً ثم أعد المحاولة.')
   if (!cloudConfigured()) throw new Error('اربط مشروع Supabase أولاً ثم أعد المحاولة.')
   syncing = true
   emitStatus()
   try {
     const remote = await fetchCloudRow()
     if (!remote) throw new Error('لا توجد نسخة محفوظة على Supabase بعد.')
-    restoreBackup(remote.payload)
+    restoreForRole(remote.payload)
     clearDirty()
     lastError = null
     lastSyncedAt = remote.updatedAt || new Date().toISOString()
@@ -263,14 +307,14 @@ export async function restoreFromCloud(): Promise<void> {
 }
 
 async function hydrateFromCloud(): Promise<void> {
-  if (!cloudEnabled() || !cloudConfigured()) {
+  if (!cloudEnabled() || !cloudConfigured() || !authorized) {
     ready = true
     return
   }
   try {
     const remote = await fetchCloudRow()
     if (remote && isDirty() && !hasLocalDashboard()) {
-      restoreBackup(remote.payload)
+      restoreForRole(remote.payload)
       clearDirty()
       lastSyncedAt = remote.updatedAt || new Date().toISOString()
       lastError = null
@@ -283,7 +327,7 @@ async function hydrateFromCloud(): Promise<void> {
       return
     }
     if (remote) {
-      restoreBackup(remote.payload)
+      restoreForRole(remote.payload)
       lastSyncedAt = remote.updatedAt || new Date().toISOString()
       lastError = null
     } else if (hasLocalDashboard()) {
@@ -312,7 +356,8 @@ export async function prepareCloud(): Promise<void> {
     ready = true
     return
   }
-  await loadFileConfig()
+  if (!authorized) return
+  await loadCloudFileConfig()
   listenForLocalChanges()
   emitStatus()
   await hydrateFromCloud()

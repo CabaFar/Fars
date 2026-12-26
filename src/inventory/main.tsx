@@ -3,4 +3,4 @@ import InventoryApp from './App'
 import '../theme.css'
 import './inventory.css'
 
-bootApp(InventoryApp)
+bootApp(InventoryApp, 'inventory')
