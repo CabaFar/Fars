@@ -33,6 +33,7 @@ type SignedInUser = {
   setupRequired: boolean
 }
 
+const EMAIL_OTP_ENABLED = false // مؤقتًا حتى يتجدد حد إيميل Supabase
 const OTP_TRUST_MS = 30 * 24 * 60 * 60 * 1000
 function deviceVerified(email: string): boolean {
   try {
@@ -119,7 +120,7 @@ export default function AuthGate({
 
     async function enter(session: Session) {
       const sessionEmail = session.user.email ?? ''
-      if (sessionEmail && !deviceVerified(sessionEmail)) {
+      if (EMAIL_OTP_ENABLED && sessionEmail && !deviceVerified(sessionEmail)) {
         // كلمة المرور صحيحة؛ لا تُحمّل أي بيانات قبل كود التحقق بالإيميل
         setCloudAuthorized(false)
         setOtpEmail(sessionEmail)
