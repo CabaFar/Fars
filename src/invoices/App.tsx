@@ -47,17 +47,31 @@ export default function App() {
   /** استيراد جماعي: ملف بيانات JSON + ملفات الفواتير، مطابقة باسم الملف أو رقم التسلسل، دون تكرار */
   async function runImport() {
     const rows = (importMeta.current ?? []) as ImportRow[]
-    if (!rows.length || !importFiles.current.length) {
-      setImportMsg('اختر ملف البيانات JSON وملفات الفواتير أولًا.')
+    if (!rows.length) {
+      setImportMsg('اختر ملف البيانات JSON أولًا.')
       return
     }
     setBusy(true)
-    let added = 0; let skipped = 0; let unmatched = 0; let failed = 0
+    let added = 0; let skipped = 0; let unmatched = 0; let failed = 0; let updated = 0
     const next = [...store.invoices]
     const byName = new Map(importFiles.current.map((f) => [f.name, f]))
+    const branchOf = (b?: string) => (b === 'beirut' || b === 'بيروت' ? 'beirut' as const : 'wasita' as const)
     for (const row of rows) {
       const id = `inv-import-${row.seq}-${(row.date ?? '').replace(/-/g, '')}`
-      if (next.some((i) => i.id === id)) { skipped++; continue }
+      const existing = next.findIndex((i) => i.id === id)
+      if (existing >= 0) {
+        // تحديث بيانات سجل موجود دون لمس ملفه أو ربطه
+        next[existing] = {
+          ...next[existing], supplier: row.supplier ?? next[existing].supplier,
+          branch: branchOf(row.branch), date: row.date ?? next[existing].date,
+          invoiceNo: row.invoiceNo ?? next[existing].invoiceNo,
+          amountExVat: Number(row.amountExVat) || 0, vat: Number(row.vat) || 0,
+          total: Number(row.total) || 0, category: row.category ?? next[existing].category,
+          taxStatus: row.taxStatus === 'valid' || row.taxStatus === 'invalid' ? row.taxStatus : 'incomplete',
+          notes: row.notes ?? next[existing].notes, updatedAt: new Date().toISOString(),
+        }
+        updated++; continue
+      }
       const file = byName.get(row.file)
         ?? importFiles.current.find((f) => f.name.includes(`-${row.seq}-`))
       if (!file) { unmatched++; continue }
@@ -66,7 +80,7 @@ export default function App() {
         const stored = await storeFile(id, row.date ?? todayIso(), prepared, true)
         const now = new Date().toISOString()
         next.push({
-          id, supplier: row.supplier ?? '', branch: row.branch === 'beirut' ? 'beirut' : 'wasita',
+          id, supplier: row.supplier ?? '', branch: branchOf(row.branch),
           date: row.date ?? todayIso(), invoiceNo: row.invoiceNo ?? '',
           amountExVat: Number(row.amountExVat) || 0, vat: Number(row.vat) || 0,
           total: Number(row.total) || 0, category: row.category ?? '', categoryKey: '',
@@ -86,7 +100,7 @@ export default function App() {
     }
     try { saveStore({ ...store, invoices: next }); setStore({ ...store, invoices: [...next] }) }
     catch { setImportMsg('امتلأ التخزين المحلي أثناء الحفظ؛ ما حُفظ تدريجيًا باقٍ، أعد الاستيراد بعد تفريغ مساحة.') ; setBusy(false); return }
-    setImportMsg(`انتهى الاستيراد: أُضيف ${added}، تُخطّي مكرر ${skipped}، بلا ملف مطابق ${unmatched}، فشل ${failed}.`)
+    setImportMsg(`انتهى الاستيراد: أُضيف ${added}، حُدّث ${updated}، تُخطّي مكرر ${skipped}، بلا ملف مطابق ${unmatched}، فشل ${failed}.`)
     setBusy(false)
   }
 
