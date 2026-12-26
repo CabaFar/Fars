@@ -203,6 +203,7 @@
 /* المحاسب: المحاسبة والكاش فقط — إخفاء روابط المخزون/الموارد وشريط النسخ الكامل */
 body.fars-accountant a[href="./inventory.html"],
 body.fars-accountant a[href="./hr.html"],
+body.fars-accountant a[href="./quality.html"],
 body.fars-accountant .sys-backup {
   display: none !important;
 }

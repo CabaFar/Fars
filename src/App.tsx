@@ -286,6 +286,7 @@ function App() {
           <a href="./cash.html">الكاش</a>
           <a href="./inventory.html">المخزون</a>
           <a href="./hr.html">الموارد البشرية</a>
+          <a href="./quality.html">الجودة والصيانة</a>
         </nav>
         <div className={`save-pill ${savedFlash ? 'on' : ''}`}>
           {savedFlash ? 'تم الحفظ تلقائياً' : 'الحفظ تلقائي'}

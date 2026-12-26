@@ -252,3 +252,6 @@ h4 {
   font-size: 0.8rem;
   font-weight: 700;
 }
+
+/* الجودة والصيانة لبسيط فقط */
+html[data-brand='street'] a[href="./quality.html"] { display: none !important; }

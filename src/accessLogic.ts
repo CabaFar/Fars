@@ -1,9 +1,10 @@
 export type FarsRole = 'owner' | 'accountant'
-export type FarsPage = 'accounting' | 'cash' | 'inventory' | 'hr'
+export type FarsPage = 'accounting' | 'cash' | 'inventory' | 'hr' | 'quality'
 
 export const ACCOUNTING_STORE_KEY = 'shawarma-accounting-aug-2026-v1'
 export const CASH_STORE_KEY = 'daily-cash-ledger-aug-2026-v1'
 export const HR_STORE_KEY = 'shawarma-hr-employees-v1'
+export const QUALITY_STORE_KEY = 'shawarma-quality-v1'
 export const INVENTORY_STORE_KEYS = [
   'shawarma-inventory-v1',
   'shawarma-inventory-prices-v1',
@@ -22,14 +23,14 @@ export function canAccessPage(role: FarsRole, page: FarsPage): boolean {
 /** مفاتيح stores التي يحق للدور استعادتها محليًا من النسخة السحابية. */
 export function allowedStoreKeys(role: FarsRole): string[] {
   if (role === 'owner') {
-    return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, HR_STORE_KEY, ...INVENTORY_STORE_KEYS]
+    return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, HR_STORE_KEY, QUALITY_STORE_KEY, ...INVENTORY_STORE_KEYS]
   }
   return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY]
 }
 
 /**
  * دمج دفع المحاسب: المحاسبة والكاش من نسخته المحلية،
- * والمخزون والموارد البشرية يبقيان كما هما في النسخة السحابية الحالية
+ * والمخزون والموارد البشرية والجودة والصيانة تبقى كما هما في النسخة السحابية الحالية
  * حتى لا يستبدلهما المحاسب بنسخة محلية فارغة أو قديمة.
  */
 export function mergeAccountantStores(
@@ -39,7 +40,7 @@ export function mergeAccountantStores(
   const merged: Record<string, unknown> = { ...remoteStores }
   merged[ACCOUNTING_STORE_KEY] = localStores[ACCOUNTING_STORE_KEY] ?? null
   merged[CASH_STORE_KEY] = localStores[CASH_STORE_KEY] ?? null
-  for (const key of [HR_STORE_KEY, ...INVENTORY_STORE_KEYS]) {
+  for (const key of [HR_STORE_KEY, QUALITY_STORE_KEY, ...INVENTORY_STORE_KEYS]) {
     merged[key] = remoteStores[key] ?? null
   }
   return merged

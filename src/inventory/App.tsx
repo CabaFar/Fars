@@ -380,6 +380,7 @@ function InventoryApp() {
             المخزون
           </a>
           <a href="./hr.html">الموارد البشرية</a>
+          <a href="./quality.html">الجودة والصيانة</a>
         </nav>
         <div className={`inv-save ${savedFlash ? 'on' : ''}`}>
           {savedFlash ? 'تم الحفظ' : 'حفظ تلقائي'}

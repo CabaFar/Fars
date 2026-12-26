@@ -13,6 +13,7 @@ export default defineConfig({
         cash: resolve(__dirname, 'cash.html'),
         inventory: resolve(__dirname, 'inventory.html'),
         hr: resolve(__dirname, 'hr.html'),
+        quality: resolve(__dirname, 'quality.html'),
         street: resolve(__dirname, 'street/index.html'),
         streetCash: resolve(__dirname, 'street/cash.html'),
         streetInventory: resolve(__dirname, 'street/inventory.html'),

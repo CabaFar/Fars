@@ -230,6 +230,7 @@ function HrApp() {
           <a className="current" href="./hr.html">
             الموارد البشرية
           </a>
+          <a href="./quality.html">الجودة والصيانة</a>
         </nav>
         <div className={`hr-save ${savedFlash ? 'on' : ''}`}>
           {savedFlash ? 'تم الحفظ' : 'حفظ تلقائي'}
