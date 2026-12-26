@@ -254,4 +254,5 @@ h4 {
 }
 
 /* الجودة والصيانة لبسيط فقط */
-html[data-brand='street'] a[href="./quality.html"] { display: none !important; }
+html[data-brand='street'] a[href="./quality.html"],
+html[data-brand='street'] a[href="./delivery.html"] { display: none !important; }

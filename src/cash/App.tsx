@@ -150,6 +150,7 @@ function CashApp() {
           </a>
           <a href="./inventory.html">المخزون</a>
           <a href="./hr.html">الموارد البشرية</a>
+          <a href="./delivery.html">تطبيقات التوصيل</a>
           <a href="./quality.html">الجودة والصيانة</a>
         </nav>
         <div className={`cash-save ${savedFlash ? 'on' : ''}`}>

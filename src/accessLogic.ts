@@ -1,10 +1,11 @@
 export type FarsRole = 'owner' | 'accountant'
-export type FarsPage = 'accounting' | 'cash' | 'inventory' | 'hr' | 'quality'
+export type FarsPage = 'accounting' | 'cash' | 'inventory' | 'hr' | 'quality' | 'delivery'
 
 export const ACCOUNTING_STORE_KEY = 'shawarma-accounting-aug-2026-v1'
 export const CASH_STORE_KEY = 'daily-cash-ledger-aug-2026-v1'
 export const HR_STORE_KEY = 'shawarma-hr-employees-v1'
 export const QUALITY_STORE_KEY = 'shawarma-quality-v1'
+export const DELIVERY_STORE_KEY = 'shawarma-delivery-v1'
 export const INVENTORY_STORE_KEYS = [
   'shawarma-inventory-v1',
   'shawarma-inventory-prices-v1',
@@ -14,22 +15,22 @@ export const INVENTORY_STORE_KEYS = [
   'shawarma-inventory-meta-v1',
 ] as const
 
-/** الصفحات التي يراها كل دور. المحاسب: المحاسبة والكاش فقط. */
+/** الصفحات التي يراها كل دور. المحاسب: المحاسبة والكاش وتطبيقات التوصيل (تدقيق مالي). */
 export function canAccessPage(role: FarsRole, page: FarsPage): boolean {
   if (role === 'owner') return true
-  return page === 'accounting' || page === 'cash'
+  return page === 'accounting' || page === 'cash' || page === 'delivery'
 }
 
 /** مفاتيح stores التي يحق للدور استعادتها محليًا من النسخة السحابية. */
 export function allowedStoreKeys(role: FarsRole): string[] {
   if (role === 'owner') {
-    return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, HR_STORE_KEY, QUALITY_STORE_KEY, ...INVENTORY_STORE_KEYS]
+    return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, DELIVERY_STORE_KEY, HR_STORE_KEY, QUALITY_STORE_KEY, ...INVENTORY_STORE_KEYS]
   }
-  return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY]
+  return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, DELIVERY_STORE_KEY]
 }
 
 /**
- * دمج دفع المحاسب: المحاسبة والكاش من نسخته المحلية،
+ * دمج دفع المحاسب: المحاسبة والكاش وتطبيقات التوصيل من نسخته المحلية،
  * والمخزون والموارد البشرية والجودة والصيانة تبقى كما هما في النسخة السحابية الحالية
  * حتى لا يستبدلهما المحاسب بنسخة محلية فارغة أو قديمة.
  */
@@ -40,6 +41,7 @@ export function mergeAccountantStores(
   const merged: Record<string, unknown> = { ...remoteStores }
   merged[ACCOUNTING_STORE_KEY] = localStores[ACCOUNTING_STORE_KEY] ?? null
   merged[CASH_STORE_KEY] = localStores[CASH_STORE_KEY] ?? null
+  merged[DELIVERY_STORE_KEY] = localStores[DELIVERY_STORE_KEY] ?? null
   for (const key of [HR_STORE_KEY, QUALITY_STORE_KEY, ...INVENTORY_STORE_KEYS]) {
     merged[key] = remoteStores[key] ?? null
   }

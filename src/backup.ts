@@ -1,5 +1,5 @@
 import { getBrand, getBrandId, storageKey } from './brand'
-import { ACCOUNTING_STORE_KEY, CASH_STORE_KEY, HR_STORE_KEY, QUALITY_STORE_KEY } from './accessLogic'
+import { ACCOUNTING_STORE_KEY, CASH_STORE_KEY, HR_STORE_KEY, QUALITY_STORE_KEY, DELIVERY_STORE_KEY } from './accessLogic'
 import { accountingStorageKey } from './storage'
 import { cashStorageKey } from './cash/storage'
 import { hrStorageKey } from './hr/storage'
@@ -38,7 +38,7 @@ function parseStored(raw: string | null): unknown {
 function baseKeys(): string[] {
   const keys = [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, HR_STORE_KEY, ...INVENTORY_BASE_KEYS]
   // الجودة والصيانة لبسيط فقط؛ شارع الشاورما لا يتغير
-  if (getBrandId() === 'fars') keys.push(QUALITY_STORE_KEY)
+  if (getBrandId() === 'fars') keys.push(QUALITY_STORE_KEY, DELIVERY_STORE_KEY)
   return keys
 }
 
