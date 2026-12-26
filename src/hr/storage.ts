@@ -1,5 +1,7 @@
 import { storageKey } from '../brand'
+import { notifyLocalChange } from '../notifyChange'
 import type { Employee } from './types'
+import type { HrTransaction, LeaveRecord, PayrollPosting } from './logic'
 import {
   cloneForNewMonth,
   emptyEmployee,
@@ -14,8 +16,11 @@ export function hrStorageKey() {
 }
 
 export type HrStore = {
-  version: 2
+  version: 3
   months: Record<string, Employee[]>
+  transactions: HrTransaction[]
+  leaves: LeaveRecord[]
+  payrollPostings: Record<string, PayrollPosting>
 }
 
 function normalizeEmployee(row: Partial<Employee> & { id?: string }): Employee {
@@ -36,6 +41,16 @@ function normalizeEmployee(row: Partial<Employee> & { id?: string }): Employee {
           .filter((plan): plan is NonNullable<typeof plan> => Boolean(plan))
       : [],
     daysWorked: Number(row.daysWorked) || 0,
+    nationality: row.nationality ?? '', branch: row.branch === 'wasita' || row.branch === 'beirut' ? row.branch : '',
+    workLocation: row.workLocation ?? '', hireDate: row.hireDate ?? '',
+    allowances: Number(row.allowances) || 0, phone: row.phone ?? '',
+    iqamaNumber: row.iqamaNumber ?? '', healthCertNumber: row.healthCertNumber ?? '',
+    insuranceNumber: row.insuranceNumber ?? '', passportNumber: row.passportNumber ?? '',
+    passportExpiry: row.passportExpiry ?? '', contractEnd: row.contractEnd ?? '',
+    probationEnd: row.probationEnd ?? '', notes: row.notes ?? '', docLinks: row.docLinks ?? '',
+    custody: row.custody ?? '', annualLeaveDays: Number(row.annualLeaveDays) || 21,
+    overtime: Number(row.overtime) || 0, payStatus: row.payStatus === 'paid' ? 'paid' : 'unpaid',
+    payDate: row.payDate ?? '',
     iqamaExpiry: row.iqamaExpiry ?? '',
     healthCertExpiry: row.healthCertExpiry ?? '',
     medicalInsuranceExpiry: row.medicalInsuranceExpiry ?? '',
@@ -48,7 +63,7 @@ function normalizeList(rows: unknown): Employee[] {
 }
 
 function emptyStore(): HrStore {
-  return { version: 2, months: {} }
+  return { version: 3, months: {}, transactions: [], leaves: [], payrollPostings: {} }
 }
 
 export function loadStore(): HrStore {
@@ -59,14 +74,18 @@ export function loadStore(): HrStore {
     if (Array.isArray(parsed)) {
       const now = new Date()
       const key = monthKey(now.getFullYear(), now.getMonth())
-      return { version: 2, months: { [key]: normalizeList(parsed) } }
+      return { version: 3, months: { [key]: normalizeList(parsed) }, transactions: [], leaves: [], payrollPostings: {} }
     }
     if (parsed && typeof parsed === 'object' && parsed.months) {
       const months: Record<string, Employee[]> = {}
       for (const [key, list] of Object.entries(parsed.months)) {
         months[key] = normalizeList(list)
       }
-      return { version: 2, months }
+      const rec = parsed as Partial<HrStore>
+      return { version: 3, months,
+        transactions: Array.isArray(rec.transactions) ? rec.transactions : [],
+        leaves: Array.isArray(rec.leaves) ? rec.leaves : [],
+        payrollPostings: rec.payrollPostings && typeof rec.payrollPostings === 'object' ? rec.payrollPostings : {} }
     }
     return emptyStore()
   } catch {
@@ -76,6 +95,7 @@ export function loadStore(): HrStore {
 
 export function saveStore(store: HrStore): void {
   localStorage.setItem(hrStorageKey(), JSON.stringify(store))
+  notifyLocalChange()
 }
 
 function nearestSourceKey(store: HrStore, targetKey: string): string | null {

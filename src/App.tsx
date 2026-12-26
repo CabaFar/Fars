@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import {
   ARABIC_DAYS,
   DETAIL_FIELDS,
@@ -10,9 +10,11 @@ import {
   deviceNet,
   emptyExpenses,
   emptySales,
+  EXPENSE_SECTIONS,
   expenseFieldList,
   expenseMonthTotals,
   formatMoney,
+  groupExpenseFields,
   inStoreSales,
   monthLabel,
   shiftMonth,
@@ -24,11 +26,14 @@ import {
   type AppData,
   type BranchId,
   type ExpenseField,
+  type ExpenseSectionId,
   type SalesKey,
 } from './types'
 import { BackupBar } from './BackupBar'
 import { branchLabel, getBrand, isSingleBranch, visibleBranches } from './brand'
 import { loadData, saveData } from './storage'
+import { InvoiceAttach } from './invoices/Attach'
+import './invoices/invoices.css'
 
 type Tab = 'sales' | 'expenses' | 'summary'
 
@@ -55,6 +60,9 @@ function App() {
   )
   const [savedFlash, setSavedFlash] = useState(false)
   const [expenseEditor, setExpenseEditor] = useState<ExpenseField | 'add' | null>(null)
+  const [expenseDraftSection, setExpenseDraftSection] = useState<ExpenseSectionId>('food')
+  const [expenseQuery, setExpenseQuery] = useState('')
+  const [expenseSectionFilter, setExpenseSectionFilter] = useState<'all' | ExpenseSectionId>('all')
 
   const totalDays = daysInMonth(year, month)
   const key = dateKey(year, month, selectedDay)
@@ -126,28 +134,46 @@ function App() {
     return Number.isFinite(n) ? n : 0
   }
 
-  const saveExpenseField = (label: string, current: ExpenseField | 'add') => {
+  const openAddExpense = (section: ExpenseSectionId = 'food') => {
+    setExpenseDraftSection(section)
+    setExpenseEditor('add')
+  }
+
+  const openEditExpense = (field: ExpenseField) => {
+    setExpenseDraftSection(field.section)
+    setExpenseEditor(field)
+  }
+
+  const saveExpenseField = (
+    label: string,
+    section: ExpenseSectionId,
+    current: ExpenseField | 'add',
+  ) => {
     const name = label.trim()
     if (!name) {
       window.alert('أدخل اسم البند')
       return
     }
     if (current === 'add') {
+      const id = `exp-${Date.now()}`
       setData((prev) => ({
         ...prev,
-        extraExpenses: [...prev.extraExpenses, { id: `exp-${Date.now()}`, label: name }],
+        extraExpenses: [...prev.extraExpenses, { id, label: name, section }],
+        expenseSections: { ...prev.expenseSections, [id]: section },
       }))
     } else if (current.custom) {
       setData((prev) => ({
         ...prev,
         extraExpenses: prev.extraExpenses.map((item) =>
-          item.id === current.key ? { ...item, label: name } : item,
+          item.id === current.key ? { ...item, label: name, section } : item,
         ),
+        expenseSections: { ...prev.expenseSections, [current.key]: section },
       }))
     } else {
       setData((prev) => ({
         ...prev,
         expenseLabels: { ...prev.expenseLabels, [current.key]: name },
+        expenseSections: { ...prev.expenseSections, [current.key]: section },
       }))
     }
     setExpenseEditor(null)
@@ -176,8 +202,24 @@ function App() {
   const monthExpenseByItem = expenseMonthTotals(branchData.expenses, expenseFields, year, month)
   const wasitaExpenseByItem = expenseMonthTotals(data.wasita.expenses, expenseFields, year, month)
   const beirutExpenseByItem = expenseMonthTotals(data.beirut.expenses, expenseFields, year, month)
-  const wasitaTotals = calcBranchTotals(data.wasita, year, month, extras, hiddenKeys)
-  const beirutTotals = calcBranchTotals(data.beirut, year, month, extras, hiddenKeys)
+  const singleBranch = isSingleBranch()
+  const deductPurchasesFromDevice = !singleBranch
+  const wasitaTotals = calcBranchTotals(
+    data.wasita,
+    year,
+    month,
+    extras,
+    hiddenKeys,
+    deductPurchasesFromDevice,
+  )
+  const beirutTotals = calcBranchTotals(
+    data.beirut,
+    year,
+    month,
+    extras,
+    hiddenKeys,
+    deductPurchasesFromDevice,
+  )
   const grand = {
     totalSales: wasitaTotals.totalSales + beirutTotals.totalSales,
     totalDevice: wasitaTotals.totalDevice + beirutTotals.totalDevice,
@@ -193,15 +235,29 @@ function App() {
     netProfitNoApps: wasitaTotals.netProfitNoApps + beirutTotals.netProfitNoApps,
   }
   const currentTotals = branch === 'wasita' ? wasitaTotals : beirutTotals
-  const singleBranch = isSingleBranch()
   const headlineTotals = singleBranch ? wasitaTotals : grand
   const currentBranchName = branchLabel(branch)
   const dayTill = tillTotal(sales)
   const dayInStore = inStoreSales(sales)
-  const dayWithApps = totalWithApps(sales)
-  const dayDeviceNet = deviceNet(sales)
-  const dayVariance = surplusDeficit(sales)
+  const dayWithApps = totalWithApps(sales, !deductPurchasesFromDevice)
+  const dayDeviceNet = deviceNet(sales, deductPurchasesFromDevice)
+  const dayVariance = surplusDeficit(sales, deductPurchasesFromDevice)
   const dayExpenseTotal = sumExpenseDay(expenses, extras, hiddenKeys)
+  const groupedExpenses = groupExpenseFields(expenseFields)
+  const expenseSearch = expenseQuery.trim()
+  const visibleExpenseGroups = groupedExpenses
+    .map((group) => {
+      const sectionHit = !expenseSearch || group.section.label.includes(expenseSearch)
+      const fields = sectionHit
+        ? group.fields
+        : group.fields.filter((field) => field.label.includes(expenseSearch))
+      return { ...group, fields }
+    })
+    .filter((group) => {
+      if (expenseSectionFilter !== 'all' && group.section.id !== expenseSectionFilter) return false
+      if (expenseSearch && group.fields.length === 0) return false
+      return true
+    })
 
   const hasDayData = (day: number) => {
     const k = dateKey(year, month, day)
@@ -232,6 +288,9 @@ function App() {
           <a href="./cash.html">الكاش</a>
           <a href="./inventory.html">المخزون</a>
           <a href="./hr.html">الموارد البشرية</a>
+          {!singleBranch && <a href="./invoices.html">الفواتير</a>}
+          <a href="./delivery.html">تطبيقات التوصيل</a>
+          <a href="./quality.html">الجودة والصيانة</a>
         </nav>
         <div className={`save-pill ${savedFlash ? 'on' : ''}`}>
           {savedFlash ? 'تم الحفظ تلقائياً' : 'الحفظ تلقائي'}
@@ -418,9 +477,24 @@ function App() {
                   onChange={(e) => updateSales('ads', parseNum(e.target.value))}
                 />
               </label>
+              {deductPurchasesFromDevice && (
+                <label className="field">
+                  <span>المشتريات</span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    value={sales.todayPurchases || ''}
+                    placeholder="0"
+                    onChange={(e) => updateSales('todayPurchases', parseNum(e.target.value))}
+                  />
+                </label>
+              )}
             </div>
             <p className="group-subtotal">
-              صافي الجهاز = الجهاز − الفواتير الملغاة − الإعلانات:{' '}
+              {deductPurchasesFromDevice
+                ? 'صافي الجهاز = الجهاز − الفواتير الملغاة − الإعلانات − المشتريات: '
+                : 'صافي الجهاز = الجهاز − الفواتير الملغاة − الإعلانات: '}
               <b>{formatMoney(dayDeviceNet)}</b>
             </p>
           </article>
@@ -448,9 +522,11 @@ function App() {
           </article>
 
           <article className="sales-group recorded-group">
-            <h4>المشتريات والتطبيقات</h4>
+            <h4>{deductPurchasesFromDevice ? 'التطبيقات' : 'المشتريات والتطبيقات'}</h4>
             <div className="fields">
-              {EXTRA_SALES_FIELDS.map((field) => (
+              {EXTRA_SALES_FIELDS.filter(
+                (field) => !(deductPurchasesFromDevice && field.key === 'todayPurchases'),
+              ).map((field) => (
                 <label key={field.key} className="field">
                   <span>{field.label}</span>
                   <input
@@ -471,7 +547,11 @@ function App() {
             <strong>{formatMoney(dayInStore)}</strong>
           </div>
           <div className="day-total-bar">
-            <span>إجمالي المبيعات مع التطبيقات = المبيعات داخل المحل + التطبيقات − المشتريات</span>
+            <span>
+              {deductPurchasesFromDevice
+                ? 'إجمالي المبيعات مع التطبيقات = المبيعات داخل المحل + التطبيقات'
+                : 'إجمالي المبيعات مع التطبيقات = المبيعات داخل المحل + التطبيقات − المشتريات'}
+            </span>
             <strong>{formatMoney(dayWithApps)}</strong>
           </div>
 
@@ -497,66 +577,126 @@ function App() {
             <h3>
               إدخال المشتريات والمصروفات{singleBranch ? '' : ` — ${currentBranchName}`}
             </h3>
-            <button type="button" className="icon-add" onClick={() => setExpenseEditor('add')}>
+            <button type="button" className="icon-add" onClick={() => openAddExpense()}>
               <PlusIcon />
               إضافة بند
             </button>
           </div>
-          <div className="fields">
-            {expenseFields.map((field) => (
-              <label key={field.key} className="field expense-field">
-                <span className="field-label-row">
-                  <span className="field-name">{field.label}</span>
-                  <span className="field-actions">
-                    <button
-                      type="button"
-                      className="icon-edit"
-                      aria-label={`تعديل ${field.label}`}
-                      onClick={(e) => {
-                        e.preventDefault()
-                        setExpenseEditor(field)
-                      }}
-                    >
-                      <EditIcon />
-                    </button>
-                    {!singleBranch && (
-                      <button
-                        type="button"
-                        className="icon-edit icon-delete"
-                        aria-label={`حذف ${field.label}`}
-                        onClick={(e) => {
-                          e.preventDefault()
-                          removeExpenseField(field)
-                        }}
-                      >
-                        <DeleteIcon />
-                      </button>
-                    )}
-                  </span>
-                </span>
-                <span className="field-month-total">
-                  إجمالي الشهر: {formatMoney(monthExpenseByItem[field.key] || 0)}
-                  {!singleBranch && (
-                    <>
-                      {' '}
-                      · الفرعين:{' '}
-                      {formatMoney(
-                        (wasitaExpenseByItem[field.key] || 0) + (beirutExpenseByItem[field.key] || 0),
-                      )}
-                    </>
-                  )}
-                </span>
+          {!singleBranch && (
+            <div className="expense-filter">
+              <label className="expense-search">
+                <span className="sr-only">بحث عن قسم أو صنف</span>
                 <input
-                  type="number"
-                  inputMode="decimal"
-                  step="0.01"
-                  value={expenses[field.key] || ''}
-                  placeholder="0"
-                  onChange={(e) => updateExpense(field.key, parseNum(e.target.value))}
+                  type="search"
+                  value={expenseQuery}
+                  onChange={(e) => setExpenseQuery(e.target.value)}
+                  placeholder="ابحث عن قسم أو صنف..."
                 />
               </label>
-            ))}
-          </div>
+              <div className="expense-chips" role="tablist" aria-label="أقسام المشتريات">
+                <button
+                  type="button"
+                  className={expenseSectionFilter === 'all' ? 'chip on' : 'chip'}
+                  onClick={() => setExpenseSectionFilter('all')}
+                >
+                  الكل
+                </button>
+                {EXPENSE_SECTIONS.map((section) => (
+                  <button
+                    key={section.id}
+                    type="button"
+                    className={expenseSectionFilter === section.id ? 'chip on' : 'chip'}
+                    onClick={() => setExpenseSectionFilter(section.id)}
+                  >
+                    {section.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {singleBranch ? (
+            <div className="fields">
+              {expenseFields.map((field) => (
+                <ExpenseItemCard
+                  key={field.key}
+                  field={field}
+                  value={expenses[field.key] || ''}
+                  monthTotal={monthExpenseByItem[field.key] || 0}
+                  bothTotal={
+                    (wasitaExpenseByItem[field.key] || 0) + (beirutExpenseByItem[field.key] || 0)
+                  }
+                  showBoth={false}
+                  showDelete={false}
+                  onChange={(value) => updateExpense(field.key, value)}
+                  onEdit={() => openEditExpense(field)}
+                  onDelete={() => removeExpenseField(field)}
+                  parseNum={parseNum}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="expense-sections">
+              {visibleExpenseGroups.length === 0 && (
+                <p className="expense-empty">لا توجد نتائج مطابقة للبحث أو الفلتر.</p>
+              )}
+              {visibleExpenseGroups.map((group) => {
+                const daySectionTotal = group.fields.reduce(
+                  (sum, field) => sum + Number(expenses[field.key] || 0),
+                  0,
+                )
+                const monthSectionTotal = group.fields.reduce(
+                  (sum, field) => sum + (monthExpenseByItem[field.key] || 0),
+                  0,
+                )
+                return (
+                  <article key={group.section.id} className="expense-section">
+                    <div className="expense-section-head">
+                      <div>
+                        <h4>{group.section.label}</h4>
+                        <p>
+                          {group.fields.length} أصناف · اليوم {formatMoney(daySectionTotal)} · الشهر{' '}
+                          {formatMoney(monthSectionTotal)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-add"
+                        onClick={() => openAddExpense(group.section.id)}
+                      >
+                        <PlusIcon />
+                        إضافة في هذا القسم
+                      </button>
+                    </div>
+                    {group.fields.length === 0 ? (
+                      <p className="expense-empty">لا توجد منتجات في هذا القسم بعد.</p>
+                    ) : (
+                      <div className="fields">
+                        {group.fields.map((field) => (
+                          <ExpenseItemCard
+                            key={field.key}
+                            field={field}
+                            value={expenses[field.key] || ''}
+                            monthTotal={monthExpenseByItem[field.key] || 0}
+                            bothTotal={
+                              (wasitaExpenseByItem[field.key] || 0) +
+                              (beirutExpenseByItem[field.key] || 0)
+                            }
+                            showBoth
+                            showDelete
+                            invoiceAttach={{ branch, date: key, categoryKey: field.key, categoryLabel: field.label, entryAmount: Number(expenses[field.key] || 0) }}
+                            onChange={(value) => updateExpense(field.key, value)}
+                            onEdit={() => openEditExpense(field)}
+                            onDelete={() => removeExpenseField(field)}
+                            parseNum={parseNum}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                )
+              })}
+            </div>
+          )}
           <div className="day-total-bar">
             <span>إجمالي مصروفات هذا اليوم</span>
             <strong>{formatMoney(dayExpenseTotal)}</strong>
@@ -588,18 +728,44 @@ function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {expenseFields.map((field) => {
-                      const wasitaAmt = wasitaExpenseByItem[field.key] || 0
-                      const beirutAmt = beirutExpenseByItem[field.key] || 0
+                    {groupExpenseFields(expenseFields).map((group) => {
+                      if (group.fields.length === 0) return null
+                      const wasitaSection = group.fields.reduce(
+                        (sum, field) => sum + (wasitaExpenseByItem[field.key] || 0),
+                        0,
+                      )
+                      const beirutSection = group.fields.reduce(
+                        (sum, field) => sum + (beirutExpenseByItem[field.key] || 0),
+                        0,
+                      )
                       return (
-                        <tr key={field.key}>
-                          <td>{field.label}</td>
-                          <td>{formatMoney(wasitaAmt)}</td>
-                          <td>{formatMoney(beirutAmt)}</td>
-                          <td>
-                            <strong>{formatMoney(wasitaAmt + beirutAmt)}</strong>
-                          </td>
-                        </tr>
+                        <Fragment key={group.section.id}>
+                          <tr className="expense-section-row">
+                            <td colSpan={4}>{group.section.label}</td>
+                          </tr>
+                          {group.fields.map((field) => {
+                            const wasitaAmt = wasitaExpenseByItem[field.key] || 0
+                            const beirutAmt = beirutExpenseByItem[field.key] || 0
+                            return (
+                              <tr key={field.key}>
+                                <td>{field.label}</td>
+                                <td>{formatMoney(wasitaAmt)}</td>
+                                <td>{formatMoney(beirutAmt)}</td>
+                                <td>
+                                  <strong>{formatMoney(wasitaAmt + beirutAmt)}</strong>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                          <tr className="expense-section-total">
+                            <td>إجمالي {group.section.label}</td>
+                            <td>{formatMoney(wasitaSection)}</td>
+                            <td>{formatMoney(beirutSection)}</td>
+                            <td>
+                              <strong>{formatMoney(wasitaSection + beirutSection)}</strong>
+                            </td>
+                          </tr>
+                        </Fragment>
                       )
                     })}
                   </tbody>
@@ -782,6 +948,7 @@ function App() {
                   <th>الجهاز</th>
                   <th>ملغاة</th>
                   <th>إعلانات</th>
+                  {deductPurchasesFromDevice && <th>مشتريات</th>}
                   <th>صافي الجهاز</th>
                   <th>داخل المحل</th>
                   <th>مع التطبيقات</th>
@@ -797,10 +964,11 @@ function App() {
                   const device = row?.device || 0
                   const canceled = row?.canceledInvoices || 0
                   const ads = row?.ads || 0
-                  const netDevice = deviceNet(row)
+                  const purchases = row?.todayPurchases || 0
+                  const netDevice = deviceNet(row, deductPurchasesFromDevice)
                   const inStore = inStoreSales(row)
-                  const withApps = sumSalesDay(row)
-                  const variance = surplusDeficit(row)
+                  const withApps = sumSalesDay(row, !deductPurchasesFromDevice)
+                  const variance = surplusDeficit(row, deductPurchasesFromDevice)
                   const e = sumExpenseDay(branchData.expenses[k], extras, hiddenKeys)
                   const net = withApps - e
                   const wd = ARABIC_DAYS[new Date(year, month, day).getDay()]
@@ -811,6 +979,7 @@ function App() {
                       <td>{formatMoney(device)}</td>
                       <td>{formatMoney(canceled)}</td>
                       <td>{formatMoney(ads)}</td>
+                      {deductPurchasesFromDevice && <td>{formatMoney(purchases)}</td>}
                       <td>{formatMoney(netDevice)}</td>
                       <td>{formatMoney(inStore)}</td>
                       <td>{formatMoney(withApps)}</td>
@@ -828,11 +997,15 @@ function App() {
                   <td colSpan={2}>المجموع</td>
                   <td>
                     {formatMoney(
-                      currentTotals.totalDevice + currentTotals.totalCanceled + currentTotals.totalAds,
+                      currentTotals.totalDevice +
+                        currentTotals.totalCanceled +
+                        currentTotals.totalAds +
+                        (deductPurchasesFromDevice ? currentTotals.totalPurchases : 0),
                     )}
                   </td>
                   <td>{formatMoney(currentTotals.totalCanceled)}</td>
                   <td>{formatMoney(currentTotals.totalAds)}</td>
+                  {deductPurchasesFromDevice && <td>{formatMoney(currentTotals.totalPurchases)}</td>}
                   <td>{formatMoney(currentTotals.totalDevice)}</td>
                   <td>{formatMoney(currentTotals.totalInStore)}</td>
                   <td>{formatMoney(currentTotals.totalSales)}</td>
@@ -857,6 +1030,8 @@ function App() {
       {expenseEditor && (
         <ExpenseFieldDialog
           field={expenseEditor}
+          initialSection={expenseDraftSection}
+          showSection={!singleBranch}
           onCancel={() => setExpenseEditor(null)}
           onSave={saveExpenseField}
           onDelete={removeExpenseField}
@@ -899,19 +1074,97 @@ function DeleteIcon() {
   )
 }
 
+function ExpenseItemCard({
+  field,
+  value,
+  monthTotal,
+  bothTotal,
+  showBoth,
+  showDelete,
+  onChange,
+  onEdit,
+  onDelete,
+  parseNum,
+  invoiceAttach,
+}: {
+  invoiceAttach?: { branch: BranchId; date: string; categoryKey: string; categoryLabel: string; entryAmount: number }
+  field: ExpenseField
+  value: number | string
+  monthTotal: number
+  bothTotal: number
+  showBoth: boolean
+  showDelete: boolean
+  onChange: (value: number) => void
+  onEdit: () => void
+  onDelete: () => void
+  parseNum: (raw: string) => number
+}) {
+  return (
+    <label className="field expense-field">
+      <span className="field-label-row">
+        <span className="field-name">{field.label}</span>
+        <span className="field-actions">
+          <button
+            type="button"
+            className="icon-edit"
+            aria-label={`تعديل ${field.label}`}
+            onClick={(e) => {
+              e.preventDefault()
+              onEdit()
+            }}
+          >
+            <EditIcon />
+          </button>
+          {showDelete && (
+            <button
+              type="button"
+              className="icon-edit icon-delete"
+              aria-label={`حذف ${field.label}`}
+              onClick={(e) => {
+                e.preventDefault()
+                onDelete()
+              }}
+            >
+              <DeleteIcon />
+            </button>
+          )}
+        </span>
+      </span>
+      <span className="field-month-total">
+        إجمالي الشهر: {formatMoney(monthTotal)}
+        {showBoth && <> · الفرعين: {formatMoney(bothTotal)}</>}
+      </span>
+      <input
+        type="number"
+        inputMode="decimal"
+        step="0.01"
+        value={value}
+        placeholder="0"
+        onChange={(e) => onChange(parseNum(e.target.value))}
+      />
+      {invoiceAttach && <InvoiceAttach {...invoiceAttach} />}
+    </label>
+  )
+}
+
 function ExpenseFieldDialog({
   field,
+  initialSection,
+  showSection,
   onCancel,
   onSave,
   onDelete,
 }: {
   field: ExpenseField | 'add'
+  initialSection: ExpenseSectionId
+  showSection: boolean
   onCancel: () => void
-  onSave: (label: string, current: ExpenseField | 'add') => void
+  onSave: (label: string, section: ExpenseSectionId, current: ExpenseField | 'add') => void
   onDelete: (field: ExpenseField) => void
 }) {
   const isAdd = field === 'add'
   const [label, setLabel] = useState(isAdd ? '' : field.label)
+  const [section, setSection] = useState<ExpenseSectionId>(initialSection)
 
   return (
     <div className="acct-modal-backdrop" role="presentation" onClick={onCancel}>
@@ -923,7 +1176,7 @@ function ExpenseFieldDialog({
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault()
-          onSave(label, field)
+          onSave(label, section, field)
         }}
       >
         <h3 id="expense-field-title">{isAdd ? 'إضافة بند' : 'تعديل البند'}</h3>
@@ -936,6 +1189,21 @@ function ExpenseFieldDialog({
             autoFocus
           />
         </label>
+        {showSection && (
+          <label className="field">
+            <span>القسم</span>
+            <select
+              value={section}
+              onChange={(e) => setSection(e.target.value as ExpenseSectionId)}
+            >
+              {EXPENSE_SECTIONS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="acct-modal-actions">
           {!isAdd && field.custom && (
             <button type="button" className="danger" onClick={() => onDelete(field)}>
