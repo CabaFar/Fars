@@ -8,11 +8,34 @@ export type AdvancePlan = {
   note: string
 }
 
+export type EmployeeBranch = 'wasita' | 'beirut' | ''
+export type PayStatus = 'unpaid' | 'paid'
 export type Employee = {
   id: string
   name: string
   jobTitle: string
   salary: number
+  nationality?: string
+  branch?: EmployeeBranch
+  /** وين يداوم: مكان/موقع الدوام نصيًا */
+  workLocation?: string
+  hireDate?: string
+  allowances?: number
+  phone?: string
+  iqamaNumber?: string
+  healthCertNumber?: string
+  insuranceNumber?: string
+  passportNumber?: string
+  passportExpiry?: string
+  contractEnd?: string
+  probationEnd?: string
+  notes?: string
+  docLinks?: string
+  custody?: string
+  annualLeaveDays?: number
+  overtime?: number
+  payStatus?: PayStatus
+  payDate?: string
   /** طريقة صرف الراتب: كاش أو تحويل */
   paymentMethod: SalaryPaymentMethod
   deductions: number
@@ -50,6 +73,10 @@ export function emptyEmployee(): Omit<Employee, 'id'> {
     iqamaExpiry: '',
     healthCertExpiry: '',
     medicalInsuranceExpiry: '',
+    nationality: '', branch: '', workLocation: '', hireDate: '', allowances: 0, phone: '',
+    iqamaNumber: '', healthCertNumber: '', insuranceNumber: '', passportNumber: '',
+    passportExpiry: '', contractEnd: '', probationEnd: '', notes: '', docLinks: '',
+    custody: '', annualLeaveDays: 21, overtime: 0, payStatus: 'unpaid', payDate: '',
   }
 }
 
@@ -141,13 +168,17 @@ export function earnedSalary(
 }
 
 export function netSalary(
-  employee: Pick<Employee, 'salary' | 'deductions' | 'advances' | 'advancePlans' | 'daysWorked'>,
+  employee: Pick<Employee, 'salary' | 'deductions' | 'advances' | 'advancePlans' | 'daysWorked' | 'allowances' | 'overtime'>,
   year: number,
   month: number,
   currentKey: string,
+  extraDeductions = 0,
+  extraAdvances = 0,
 ): number {
   return roundMoney(
-    earnedSalary(employee, year, month) - (employee.deductions || 0) - monthAdvances(employee, currentKey),
+    earnedSalary(employee, year, month) + (employee.allowances || 0) + (employee.overtime || 0)
+      - (employee.deductions || 0) - extraDeductions
+      - monthAdvances(employee, currentKey) - extraAdvances,
   )
 }
 
@@ -175,7 +206,7 @@ export function advancesTotal(
 }
 
 export function netSalaryTotal(
-  employees: Pick<Employee, 'salary' | 'deductions' | 'advances' | 'advancePlans' | 'daysWorked'>[],
+  employees: Pick<Employee, 'salary' | 'deductions' | 'advances' | 'advancePlans' | 'daysWorked' | 'allowances' | 'overtime'>[],
   year: number,
   month: number,
   currentKey: string,
@@ -215,6 +246,9 @@ export function cloneForNewMonth(employees: Employee[], nextKey: string): Employ
     deductions: 0,
     deductionNote: '',
     daysWorked: 0,
+    overtime: 0,
+    payStatus: 'unpaid' as PayStatus,
+    payDate: '',
     advancePlans: emp.advancePlans ?? [],
     advances: monthAdvances({ ...emp, advances: 0 }, nextKey),
   }))
@@ -287,6 +321,7 @@ export const DOC_FIELDS = [
   { key: 'iqamaExpiry', label: 'انتهاء الإقامة' },
   { key: 'healthCertExpiry', label: 'انتهاء الشهادة الصحية' },
   { key: 'medicalInsuranceExpiry', label: 'انتهاء التأمين الطبي' },
+  { key: 'passportExpiry', label: 'انتهاء جواز السفر' },
 ] as const
 
 export type DocKey = (typeof DOC_FIELDS)[number]['key']
