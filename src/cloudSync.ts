@@ -256,6 +256,17 @@ export async function flushCloudPush(): Promise<void> {
     // يُحفظ، يُلغى الدفع وتُحمّل النسخة الأحدث بدل الكتابة فوقها.
     const remote = await fetchCloudRow()
     if (remote) {
+      // حماية من دفع نسخة فارغة فوق بيانات حقيقية
+      const size = (v: unknown) => JSON.stringify(v ?? null).length
+      const localSize = size(payload.stores)
+      const remoteSize = size(remote.payload.stores)
+      if (remoteSize > 2000 && localSize < remoteSize / 4) {
+        restoreForRole(remote.payload)
+        clearDirty()
+        setBaseUpdatedAt(remote.updatedAt)
+        lastSyncedAt = remote.updatedAt
+        throw new Error('أُلغي حفظ نسخة فارغة أو ناقصة وحُمّلت النسخة السحابية الكاملة.')
+      }
       const base = baseUpdatedAt()
       const dirtyAt = readLocal(CLOUD_DIRTY_AT_KEY)
       const remoteMs = Date.parse(remote.updatedAt)
