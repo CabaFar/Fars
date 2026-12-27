@@ -1,5 +1,5 @@
 export type FarsRole = 'owner' | 'accountant'
-export type FarsPage = 'accounting' | 'cash' | 'inventory' | 'hr' | 'quality' | 'delivery' | 'invoices'
+export type FarsPage = 'accounting' | 'cash' | 'inventory' | 'hr' | 'quality' | 'delivery' | 'invoices' | 'reports'
 
 export const ACCOUNTING_STORE_KEY = 'shawarma-accounting-aug-2026-v1'
 export const CASH_STORE_KEY = 'daily-cash-ledger-aug-2026-v1'
@@ -19,7 +19,7 @@ export const INVENTORY_STORE_KEYS = [
 /** الصفحات التي يراها كل دور. المحاسب: المحاسبة والكاش وتطبيقات التوصيل والفواتير (تدقيق مالي). */
 export function canAccessPage(role: FarsRole, page: FarsPage): boolean {
   if (role === 'owner') return true
-  return page === 'accounting' || page === 'cash' || page === 'delivery' || page === 'invoices'
+  return page === 'accounting' || page === 'cash' || page === 'delivery' || page === 'invoices' || page === 'reports'
 }
 
 /** مفاتيح stores التي يحق للدور استعادتها محليًا من النسخة السحابية. */
