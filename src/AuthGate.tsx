@@ -33,7 +33,7 @@ type SignedInUser = {
   setupRequired: boolean
 }
 
-const EMAIL_OTP_ENABLED = false // مؤقتًا حتى يتجدد حد إيميل Supabase
+const EMAIL_OTP_ENABLED = true
 const OTP_TRUST_MS = 30 * 24 * 60 * 60 * 1000
 function deviceVerified(email: string): boolean {
   try {
