@@ -187,6 +187,7 @@ export default function App() {
           <a href="./delivery.html">تطبيقات التوصيل</a>
           <a href="./inventory.html">المخزون</a><a href="./hr.html">الموارد البشرية</a>
           <a href="./quality.html">الجودة والصيانة</a>
+          <a href="./offers.html">العروض والأكواد</a>
         </nav>
       </header>
       <BackupBar />

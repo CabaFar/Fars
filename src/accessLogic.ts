@@ -1,5 +1,5 @@
 export type FarsRole = 'owner' | 'accountant'
-export type FarsPage = 'accounting' | 'cash' | 'inventory' | 'hr' | 'quality' | 'delivery' | 'invoices' | 'reports'
+export type FarsPage = 'accounting' | 'cash' | 'inventory' | 'hr' | 'quality' | 'delivery' | 'invoices' | 'reports' | 'offers'
 
 export const ACCOUNTING_STORE_KEY = 'shawarma-accounting-aug-2026-v1'
 export const CASH_STORE_KEY = 'daily-cash-ledger-aug-2026-v1'
@@ -7,6 +7,7 @@ export const HR_STORE_KEY = 'shawarma-hr-employees-v1'
 export const QUALITY_STORE_KEY = 'shawarma-quality-v1'
 export const DELIVERY_STORE_KEY = 'shawarma-delivery-v1'
 export const INVOICES_STORE_KEY = 'shawarma-invoices-v1'
+export const OFFERS_STORE_KEY = 'shawarma-offers-v1'
 export const INVENTORY_STORE_KEYS = [
   'shawarma-inventory-v1',
   'shawarma-inventory-prices-v1',
@@ -25,7 +26,7 @@ export function canAccessPage(role: FarsRole, page: FarsPage): boolean {
 /** مفاتيح stores التي يحق للدور استعادتها محليًا من النسخة السحابية. */
 export function allowedStoreKeys(role: FarsRole): string[] {
   if (role === 'owner') {
-    return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, DELIVERY_STORE_KEY, INVOICES_STORE_KEY, HR_STORE_KEY, QUALITY_STORE_KEY, ...INVENTORY_STORE_KEYS]
+    return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, DELIVERY_STORE_KEY, INVOICES_STORE_KEY, OFFERS_STORE_KEY, HR_STORE_KEY, QUALITY_STORE_KEY, ...INVENTORY_STORE_KEYS]
   }
   return [ACCOUNTING_STORE_KEY, CASH_STORE_KEY, DELIVERY_STORE_KEY, INVOICES_STORE_KEY]
 }
@@ -44,7 +45,7 @@ export function mergeAccountantStores(
   merged[CASH_STORE_KEY] = localStores[CASH_STORE_KEY] ?? null
   merged[DELIVERY_STORE_KEY] = localStores[DELIVERY_STORE_KEY] ?? null
   merged[INVOICES_STORE_KEY] = localStores[INVOICES_STORE_KEY] ?? null
-  for (const key of [HR_STORE_KEY, QUALITY_STORE_KEY, ...INVENTORY_STORE_KEYS]) {
+  for (const key of [HR_STORE_KEY, QUALITY_STORE_KEY, OFFERS_STORE_KEY, ...INVENTORY_STORE_KEYS]) {
     merged[key] = remoteStores[key] ?? null
   }
   return merged

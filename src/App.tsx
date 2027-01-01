@@ -292,6 +292,7 @@ function App() {
           {!singleBranch && <a href="./reports.html">التقارير</a>}
           <a href="./delivery.html">تطبيقات التوصيل</a>
           <a href="./quality.html">الجودة والصيانة</a>
+          <a href="./offers.html">العروض والأكواد</a>
         </nav>
         <div className={`save-pill ${savedFlash ? 'on' : ''}`}>
           {savedFlash ? 'تم الحفظ تلقائياً' : 'الحفظ تلقائي'}

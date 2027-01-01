@@ -123,6 +123,7 @@ export default function App() {
           <a href="./invoices.html">الفواتير</a>
           <a href="./delivery.html">تطبيقات التوصيل</a>
           <a className="current" href="./quality.html">الجودة والصيانة</a>
+          <a href="./offers.html">العروض والأكواد</a>
         </nav>
       </header>
 

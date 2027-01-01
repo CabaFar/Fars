@@ -153,6 +153,7 @@ function CashApp() {
           {!singleBranch && <a href="./invoices.html">الفواتير</a>}
           <a href="./delivery.html">تطبيقات التوصيل</a>
           <a href="./quality.html">الجودة والصيانة</a>
+          <a href="./offers.html">العروض والأكواد</a>
         </nav>
         <div className={`cash-save ${savedFlash ? 'on' : ''}`}>
           {savedFlash ? 'تم الحفظ' : 'حفظ تلقائي'}

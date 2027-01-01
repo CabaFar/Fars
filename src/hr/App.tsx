@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { BackupBar } from '../BackupBar'
 import { getBrand, getBrandId } from '../brand'
 import { loadData, saveData } from '../storage'
-import { branchLabel, docAlerts, endOfServiceApprox, leaveDays, payrollRow, serviceYears, usedLeaveDays, workLocationOf, type HrTransaction, type LeaveRecord } from './logic'
+import { branchLabel, docAlerts, endOfServiceApprox, leaveDays, payrollAlerts, payrollRow, serviceYears, usedLeaveDays, workLocationOf, type HrTransaction, type LeaveRecord } from './logic'
+import { makeXlsx } from '../reports/xlsx'
 import {
   employeesForMonth,
   ensureMonth,
@@ -15,10 +16,8 @@ import {
   DOC_FIELDS,
   PAYMENT_METHODS,
   activeAdvancePlans,
-  advancesTotal,
   byPaymentMethod,
   daysInMonth,
-  deductionsTotal,
   earnedSalary,
   earnedSalaryTotal,
   emptyEmployee,
@@ -30,11 +29,11 @@ import {
   monthKey,
   monthLabel,
   netSalary,
-  netSalaryTotal,
   parseNum,
   paymentMethodLabel,
   planInstallment,
   planRemaining,
+  planState,
   remainingAdvances,
   shiftMonth,
   type AdvancePlan,
@@ -99,6 +98,9 @@ function HrApp() {
   }, [employees, query, branchFilter])
   const alerts = useMemo(() => docAlerts(employees), [employees])
   const payroll = useMemo(() => visible.map((emp) => payrollRow(emp, store.transactions ?? [], year, month, key)), [visible, store.transactions, year, month, key])
+  const payrollAll = useMemo(() => employees.map((emp) => payrollRow(emp, store.transactions ?? [], year, month, key)), [employees, store.transactions, year, month, key])
+  const payrollById = useMemo(() => new Map(payrollAll.map((r) => [r.employee.id, r])), [payrollAll])
+  const hrAlerts = useMemo(() => payrollAlerts(payrollAll, store.transactions ?? [], key), [payrollAll, store.transactions, key])
   const branchPayroll = (b: string) => employees.filter(e => (e.branch||'')===b).map(e => payrollRow(e, store.transactions ?? [], year, month, key)).reduce((sum,r)=>sum+r.net,0)
 
   const alertCounts = useMemo(() => {
@@ -116,13 +118,10 @@ function HrApp() {
   }, [employees])
 
   const monthDays = daysInMonth(year, month)
-  const grossTotal = useMemo(() => earnedSalaryTotal(employees, year, month), [employees, year, month])
-  const deductTotal = useMemo(() => deductionsTotal(employees), [employees])
-  const advanceTotal = useMemo(() => advancesTotal(employees, key), [employees, key])
-  const payrollNet = useMemo(
-    () => netSalaryTotal(employees, year, month, key),
-    [employees, year, month, key],
-  )
+  const grossTotal = useMemo(() => payrollAll.reduce((sum, r) => sum + r.basic, 0), [payrollAll])
+  const deductTotal = useMemo(() => payrollAll.reduce((sum, r) => sum + r.deductions, 0), [payrollAll])
+  const advanceTotal = useMemo(() => payrollAll.reduce((sum, r) => sum + r.advances, 0), [payrollAll])
+  const payrollNet = useMemo(() => payrollAll.reduce((sum, r) => sum + r.net, 0), [payrollAll])
   const cashEmployees = useMemo(() => byPaymentMethod(employees, 'cash'), [employees])
   const transferEmployees = useMemo(() => byPaymentMethod(employees, 'transfer'), [employees])
   const cashGross = useMemo(
@@ -130,16 +129,16 @@ function HrApp() {
     [cashEmployees, year, month],
   )
   const cashNet = useMemo(
-    () => netSalaryTotal(cashEmployees, year, month, key),
-    [cashEmployees, year, month, key],
+    () => payrollAll.filter((r) => (r.employee.paymentMethod ?? 'cash') === 'cash').reduce((sum, r) => sum + r.net, 0),
+    [payrollAll],
   )
   const transferGross = useMemo(
     () => earnedSalaryTotal(transferEmployees, year, month),
     [transferEmployees, year, month],
   )
   const transferNet = useMemo(
-    () => netSalaryTotal(transferEmployees, year, month, key),
-    [transferEmployees, year, month, key],
+    () => payrollAll.filter((r) => r.employee.paymentMethod === 'transfer').reduce((sum, r) => sum + r.net, 0),
+    [payrollAll],
   )
 
   const goMonth = (delta: number) => {
@@ -228,13 +227,63 @@ function HrApp() {
 
   const updateEmp = (id: string, patch: Partial<Employee>) =>
     setEmployees((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)))
-  const exportCsv = () => {
-    const rows = [['الموظف','الفرع','الأساسي','البدلات','الإضافي','السلف','الخصومات','الصافي','حالة الدفع','تاريخ الدفع'],
-      ...payroll.map(r => [r.employee.name, workLocationOf(r.employee), r.basic, r.allowances, r.overtime, r.advances, r.deductions, r.net, r.employee.payStatus === 'paid' ? 'مدفوع' : 'غير مدفوع', r.employee.payDate || ''])]
-    const csv = '\uFEFF' + rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n')
+  const branchScopeLabel = branchFilter === 'wasita' ? 'الوسيطاء' : branchFilter === 'beirut' ? 'بيروت-الخزامى' : branchFilter === 'unset' ? 'غير-محدد' : 'الكل'
+  const downloadBlob = (blob: Blob, name: string) => {
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-    a.download = `payroll-${key}.csv`; a.click(); URL.revokeObjectURL(a.href)
+    a.href = URL.createObjectURL(blob); a.download = name; a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+  }
+  const payrollHeaders = ['الموظف','الفرع','المسمى','الأساسي المستحق','الخصومات','قسط السلفة','متبقي السلف بعد القسط','الصافي','طريقة الصرف','حالة الدفع','تاريخ الدفع']
+  const payrollLine = (r: (typeof payroll)[number]) => [r.employee.name, workLocationOf(r.employee), r.employee.jobTitle || '', r.basic, r.deductions, r.advances, remainingAdvances(r.employee, key), r.net, paymentMethodLabel(r.employee.paymentMethod), r.employee.payStatus === 'paid' ? 'مدفوع' : 'غير مدفوع', r.employee.payDate || '']
+  const txRowsFor = (empId?: string) => (store.transactions ?? []).filter((t) => !empId || t.employeeId === empId)
+  const deductionSheetRows = (empId?: string) => [['الموظف','الفرع','المبلغ','التاريخ','السبب','اعتمده','الحالة'],
+    ...txRowsFor(empId).filter((t) => t.kind === 'deduction').map((t) => [t.employeeName, branchLabel(t.branch), t.amount, t.date, t.reason || '', t.approvedBy || '', t.status])]
+  const advanceSheetRows = (empId?: string) => [['الموظف','الفرع','مبلغ السلفة','الأشهر','القسط الشهري','قسط هذا الشهر','المتبقي بعد القسط','تاريخ البدء','السبب','اعتمدها','الحالة','سجل السداد الإضافي'],
+    ...employees.filter((e) => !empId || e.id === empId).flatMap((e) => (e.advancePlans ?? []).map((plan) => {
+      const st = planState(plan, key)
+      return [e.name, workLocationOf(e), plan.amount, plan.months, Math.round((plan.amount / Math.max(1, plan.months)) * 100) / 100, st.installment, st.remainingAfter, plan.startKey, plan.note || '', plan.approvedBy || '', plan.status === 'cancelled' ? 'ملغاة' : plan.status === 'settled' ? 'مسددة' : 'نشطة', (plan.payments ?? []).map((x) => `${x.date}: ${x.amount}`).join(' | ')]
+    }))]
+  const exportCsv = (rows = payroll, suffix = branchScopeLabel) => {
+    const data = [payrollHeaders, ...rows.map(payrollLine),
+      ['الإجمالي','','', rows.reduce((sum,r)=>sum+r.basic,0), rows.reduce((sum,r)=>sum+r.deductions,0), rows.reduce((sum,r)=>sum+r.advances,0), '', rows.reduce((sum,r)=>sum+r.net,0), '', '', '']]
+    const csv = '\uFEFF' + data.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n')
+    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `رواتب-${key}-${suffix}.csv`)
+  }
+  const exportExcel = (rows = payroll, suffix = branchScopeLabel, empId?: string) => {
+    const sheets = [
+      { name: 'مسير الرواتب', rows: [[`مسير رواتب ${monthLabel(year, month)} — ${suffix}`, 'الصافي = الأساسي − الخصومات − قسط السلفة'], payrollHeaders, ...rows.map(payrollLine),
+        ['الإجمالي','','', rows.reduce((sum,r)=>sum+r.basic,0), rows.reduce((sum,r)=>sum+r.deductions,0), rows.reduce((sum,r)=>sum+r.advances,0), '', rows.reduce((sum,r)=>sum+r.net,0), '', '', '']] },
+      { name: 'الخصومات', rows: deductionSheetRows(empId) },
+      { name: 'السلفيات', rows: advanceSheetRows(empId) },
+    ]
+    downloadBlob(makeXlsx(sheets), `رواتب-${key}-${suffix}.xlsx`)
+  }
+  const escHtml = (v: string) => v.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+  const exportPdf = (rows = payroll, suffix = branchScopeLabel, empId?: string) => {
+    const table = (head: string[], body: (string|number)[][]) => `<table><thead><tr>${head.map(h=>`<th>${escHtml(h)}</th>`).join('')}</tr></thead><tbody>${body.map(row=>`<tr>${row.map(c=>`<td>${escHtml(String(c))}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+    const moneyRows = rows.map((r) => [r.employee.name, workLocationOf(r.employee), formatMoney(r.basic), formatMoney(r.deductions), formatMoney(r.advances), formatMoney(remainingAdvances(r.employee, key)), formatMoney(r.net), paymentMethodLabel(r.employee.paymentMethod), r.employee.payStatus === 'paid' ? 'مدفوع' : 'غير مدفوع'])
+    const html = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>رواتب ${key} ${escHtml(suffix)}</title><style>body{font-family:Tahoma,sans-serif;margin:24px;color:#111}h1{font-size:19px}h2{font-size:15px;margin:18px 0 8px}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #bbb;padding:5px 7px;text-align:right}th{background:#eee}</style></head><body>
+<h1>مسير رواتب ${escHtml(monthLabel(year, month))} — ${escHtml(suffix)}</h1><p>الصافي = الأساسي − الخصومات − قسط السلفة (بدون بدلات) · إجمالي الصافي: <b>${formatMoney(rows.reduce((sum,r)=>sum+r.net,0))} ر.س</b></p>
+${table(['الموظف','الفرع','الأساسي','الخصومات','قسط السلفة','متبقي السلف','الصافي','الصرف','الحالة'], moneyRows)}
+<h2>الخصومات</h2>${table(deductionSheetRows(empId)[0] as string[], deductionSheetRows(empId).slice(1))}
+<h2>السلفيات</h2>${table(advanceSheetRows(empId)[0] as string[], advanceSheetRows(empId).slice(1))}
+</body></html>`
+    const frame = document.createElement('iframe')
+    frame.style.position = 'fixed'; frame.style.width = '0'; frame.style.height = '0'; frame.style.border = '0'
+    document.body.appendChild(frame)
+    const doc = frame.contentWindow!.document
+    doc.open(); doc.write(html); doc.close()
+    frame.contentWindow!.focus()
+    setTimeout(() => { frame.contentWindow!.print(); setTimeout(() => frame.remove(), 1000) }, 300)
+  }
+  const updateAdvancePlan = (empId: string, planId: string, patch: (plan: AdvancePlan) => AdvancePlan) => {
+    setStore((prev) => {
+      const months: Record<string, Employee[]> = {}
+      for (const [mk, list] of Object.entries(prev.months)) {
+        months[mk] = mk >= key ? list.map((e) => e.id === empId ? { ...e, advancePlans: (e.advancePlans ?? []).map((pl) => pl.id === planId ? patch(pl) : pl) } : e) : list
+      }
+      return { ...prev, months }
+    })
   }
   const postPayroll = (branch: 'wasita' | 'beirut') => {
     const postingKey = `${key}:${branch}`
@@ -274,6 +323,7 @@ function HrApp() {
           {isFars && <a href="./invoices.html">الفواتير</a>}
           <a href="./delivery.html">تطبيقات التوصيل</a>
           <a href="./quality.html">الجودة والصيانة</a>
+          <a href="./offers.html">العروض والأكواد</a>
         </nav>
         <div className={`hr-save ${savedFlash ? 'on' : ''}`}>
           {savedFlash ? 'تم الحفظ' : 'حفظ تلقائي'}
@@ -304,6 +354,12 @@ function HrApp() {
         {alerts.length === 0 ? <p className="hr-empty">لا وثائق منتهية أو قرب الانتهاء خلال 60 يومًا.</p> : (
           <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>الفرع</th><th>الوثيقة</th><th>تاريخ الانتهاء</th><th>المتبقي</th></tr></thead>
           <tbody>{alerts.map((a,i)=>(<tr key={i}><td><strong>{a.employee.name}</strong></td><td>{workLocationOf(a.employee)}</td><td>{a.doc}</td><td>{formatDateAr(a.date)}</td><td>{a.daysLeft < 0 ? `منتهية منذ ${Math.abs(a.daysLeft)} يوم` : `${a.daysLeft} يوم`}</td></tr>))}</tbody></table></div>)}
+      </section>
+      <section className="hr-sheet" aria-label="تنبيهات الرواتب والسلف">
+        <div className="hr-sheet-head"><h2>تنبيهات الرواتب والخصومات والسلف</h2><p>قسط يتجاوز 50% من الأساسي، خصم بدون سبب، خصم قيد الاعتماد، أو صافي سالب</p></div>
+        {hrAlerts.length === 0 ? <p className="hr-empty">لا تنبيهات رواتب هذا الشهر.</p> : (
+          <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>التنبيه</th></tr></thead>
+          <tbody>{hrAlerts.map((a,i)=>(<tr key={i}><td><strong>{a.employeeName}</strong></td><td>{a.text}</td></tr>))}</tbody></table></div>)}
       </section>
       <section className="hr-pay-split" aria-label="إجمالي الرواتب حسب طريقة الصرف">
         <article className="pay-cash-card">
@@ -442,12 +498,12 @@ function HrApp() {
                       {paymentMethodLabel(emp.paymentMethod)}
                     </span>
                   </td>
-                  <td>{formatMoney(emp.deductions)}</td>
+                  <td>{formatMoney(payrollById.get(emp.id)?.deductions ?? emp.deductions)}</td>
                   <td className="note-cell">{emp.deductionNote || '—'}</td>
-                  <td>{formatMoney(monthAdvances(emp, key))}</td>
+                  <td>{formatMoney(payrollById.get(emp.id)?.advances ?? monthAdvances(emp, key))}</td>
                   <td>{formatMoney(remainingAdvances(emp, key))}</td>
                   <td>
-                    <strong>{formatMoney(netSalary(emp, year, month, key))}</strong>
+                    <strong>{formatMoney(payrollById.get(emp.id)?.net ?? netSalary(emp, year, month, key))}</strong>
                   </td>
                   {DOC_FIELDS.map((field) => (
                     <td key={field.key}>
@@ -479,11 +535,11 @@ function HrApp() {
                   <td />
                   <td>{formatMoney(earnedSalaryTotal(visible, year, month))} ر.س</td>
                   <td />
-                  <td>{formatMoney(deductionsTotal(visible))} ر.س</td>
+                  <td>{formatMoney(payroll.reduce((sum,r)=>sum+r.deductions,0))} ر.س</td>
                   <td />
-                  <td>{formatMoney(advancesTotal(visible, key))} ر.س</td>
+                  <td>{formatMoney(payroll.reduce((sum,r)=>sum+r.advances,0))} ر.س</td>
                   <td />
-                  <td>{formatMoney(netSalaryTotal(visible, year, month, key))} ر.س</td>
+                  <td>{formatMoney(payroll.reduce((sum,r)=>sum+r.net,0))} ر.س</td>
                   <td colSpan={5} />
                 </tr>
               </tfoot>
@@ -501,25 +557,31 @@ function HrApp() {
 
       <section className="hr-sheet" aria-label="مسير الرواتب">
         <div className="hr-sheet-head"><h2>مسير رواتب {monthLabel(year, month)}</h2>
-        <p>الأساسي + البدلات + الإضافي المتفق عليه − سلف الشهر − الخصومات = الصافي · تكلفة العمالة: الوسيطاء {formatMoney(branchPayroll('wasita'))} ر.س · بيروت {formatMoney(branchPayroll('beirut'))} ر.س</p></div>
+        <p>الصافي = الأساسي − الخصومات − قسط السلفة (بدون بدلات) · التصدير حسب الشهر والفرع المختار أعلاه ({branchScopeLabel}) · تكلفة العمالة: الوسيطاء {formatMoney(branchPayroll('wasita'))} ر.س · بيروت {formatMoney(branchPayroll('beirut'))} ر.س</p></div>
         <div className="hr-toolbar">
-          <button type="button" onClick={exportCsv}>تصدير CSV</button>
-          <button type="button" onClick={() => window.print()}>طباعة</button>
+          <button type="button" onClick={() => exportExcel()}>تصدير Excel</button>
+          <button type="button" onClick={() => exportPdf()}>تصدير PDF</button>
+          <button type="button" onClick={() => exportCsv()}>تصدير CSV</button>
           {isFars && <button type="button" onClick={() => postPayroll('wasita')}>ترحيل رواتب الوسيطاء للمحاسبة</button>}
           {isFars && <button type="button" onClick={() => postPayroll('beirut')}>ترحيل رواتب بيروت للمحاسبة</button>}
         </div>
-        <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>الفرع</th><th>الأساسي</th><th>البدلات</th><th>الإضافي</th><th>السلف</th><th>الخصومات</th><th>الصافي</th><th>حالة الدفع</th><th>تاريخ الدفع</th></tr></thead>
-        <tbody>{payroll.map(r=>(<tr key={r.employee.id}><td><strong>{r.employee.name}</strong></td><td>{workLocationOf(r.employee)}</td><td>{formatMoney(r.basic)}</td><td>{formatMoney(r.allowances)}</td>
-          <td><input type="number" min="0" step="0.01" value={r.employee.overtime || ''} onChange={e=>updateEmp(r.employee.id,{overtime:parseNum(e.target.value)})} aria-label="الإضافي المتفق عليه" /></td>
-          <td>{formatMoney(r.advances)}</td><td>{formatMoney(r.deductions)}</td><td><strong>{formatMoney(r.net)}</strong></td>
+        <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>الفرع</th><th>الأساسي</th><th>الخصومات</th><th>قسط السلفة</th><th>متبقي السلف</th><th>الصافي</th><th>حالة الدفع</th><th>تاريخ الدفع</th><th>كشف فردي</th></tr></thead>
+        <tbody>{payroll.map(r=>(<tr key={r.employee.id}><td><strong>{r.employee.name}</strong></td><td>{workLocationOf(r.employee)}</td><td>{formatMoney(r.basic)}</td>
+          <td>{formatMoney(r.deductions)}</td><td>{formatMoney(r.advances)}</td><td>{formatMoney(remainingAdvances(r.employee, key))}</td><td><strong>{formatMoney(r.net)}</strong></td>
           <td><select value={r.employee.payStatus || 'unpaid'} onChange={e=>updateEmp(r.employee.id,{payStatus:e.target.value as 'paid'|'unpaid'})}><option value="unpaid">غير مدفوع</option><option value="paid">مدفوع</option></select></td>
-          <td><input type="date" value={r.employee.payDate || ''} onChange={e=>updateEmp(r.employee.id,{payDate:e.target.value})} /></td></tr>))}</tbody>
-        <tfoot><tr><td colSpan={7}>إجمالي الصافي</td><td>{formatMoney(payroll.reduce((s,r)=>s+r.net,0))} ر.س</td><td colSpan={2} /></tr></tfoot></table></div>
+          <td><input type="date" value={r.employee.payDate || ''} onChange={e=>updateEmp(r.employee.id,{payDate:e.target.value})} /></td>
+          <td><div className="hr-actions">
+            <button type="button" className="tiny" onClick={() => exportExcel([r], r.employee.name, r.employee.id)}>Excel</button>
+            <button type="button" className="tiny" onClick={() => exportPdf([r], r.employee.name, r.employee.id)}>PDF</button>
+            <button type="button" className="tiny" onClick={() => exportCsv([r], r.employee.name)}>CSV</button>
+          </div></td></tr>))}</tbody>
+        <tfoot><tr><td colSpan={6}>إجمالي الصافي</td><td>{formatMoney(payroll.reduce((s,r)=>s+r.net,0))} ر.س</td><td colSpan={3} /></tr></tfoot></table></div>
       </section>
 
       <TransactionsSection employees={employees} transactions={store.transactions ?? []} monthKeyValue={key}
         onChange={(transactions)=>setStore(prev=>({...prev,transactions}))}
-        onAdvancePlan={(empId, plan)=>setEmployees(prev=>prev.map(e=>e.id===empId?{...e,advancePlans:[...(e.advancePlans??[]),plan]}:e))} />
+        onAdvancePlan={(empId, plan)=>setStore(prev=>{const months: Record<string, Employee[]> = {}; for (const [mk,list] of Object.entries(prev.months)) { months[mk] = mk >= plan.startKey ? list.map(e=>e.id===empId && !(e.advancePlans??[]).some(pl=>pl.id===plan.id) ? {...e,advancePlans:[...(e.advancePlans??[]),plan]} : e) : list } return {...prev,months}})}
+        onUpdatePlan={updateAdvancePlan} />
       <LeavesSection employees={employees} leaves={store.leaves ?? []} year={year}
         onChange={(leaves)=>setStore(prev=>({...prev,leaves}))} />
 
@@ -573,7 +635,7 @@ function EmployeeDialog({
     advancePlans: initial.advancePlans ?? [],
     daysWorked: initial.daysWorked || 0,
   })
-  const [draftAdvance, setDraftAdvance] = useState({ amount: 0, months: 1, note: '' })
+  const [draftAdvance, setDraftAdvance] = useState({ amount: 0, months: 1, note: '', approvedBy: '' })
   const monthDays = daysInMonth(year, month)
   const earned = earnedSalary(form, year, month)
   const installment = monthAdvances(form, monthKeyValue)
@@ -599,9 +661,14 @@ function EmployeeDialog({
       months,
       startKey: monthKeyValue,
       note: draftAdvance.note.trim(),
+      approvedBy: draftAdvance.approvedBy.trim(),
+      status: 'active',
+      pausedMonths: [],
+      installmentOverrides: {},
+      payments: [],
     }
     setField('advancePlans', [...(form.advancePlans ?? []), plan])
-    setDraftAdvance({ amount: 0, months: 1, note: '' })
+    setDraftAdvance({ amount: 0, months: 1, note: '', approvedBy: '' })
   }
 
   const removeAdvance = (id: string) => {
@@ -716,8 +783,6 @@ function EmployeeDialog({
           <label><span>الجنسية</span><input value={form.nationality || ''} onChange={(e)=>setField('nationality', e.target.value)} /></label>
           <label><span>رقم الجوال</span><input dir="ltr" value={form.phone || ''} onChange={(e)=>setField('phone', e.target.value)} /></label>
           <label><span>تاريخ التعيين</span><input type="date" value={form.hireDate || ''} onChange={(e)=>setField('hireDate', e.target.value)} /></label>
-          <label><span>البدلات الشهرية</span><input type="number" min="0" step="0.01" value={form.allowances || ''} onChange={(e)=>setField('allowances', parseNum(e.target.value))} /></label>
-          <label><span>الإضافي المتفق عليه هذا الشهر</span><input type="number" min="0" step="0.01" value={form.overtime || ''} onChange={(e)=>setField('overtime', parseNum(e.target.value))} /></label>
           <label><span>رقم الإقامة</span><input dir="ltr" value={form.iqamaNumber || ''} onChange={(e)=>setField('iqamaNumber', e.target.value)} /></label>
           <label><span>رقم الشهادة الصحية</span><input dir="ltr" value={form.healthCertNumber || ''} onChange={(e)=>setField('healthCertNumber', e.target.value)} /></label>
           <label><span>رقم التأمين الطبي</span><input dir="ltr" value={form.insuranceNumber || ''} onChange={(e)=>setField('insuranceNumber', e.target.value)} /></label>
@@ -743,7 +808,7 @@ function EmployeeDialog({
                       <strong>{formatMoney(plan.amount)} ر.س</strong>
                       <span>
                         على {plan.months} شهر · قسط {formatMoney(planInstallment(plan, monthKeyValue))} ·
-                        متبقي {formatMoney(planRemaining(plan, monthKeyValue))}
+                        متبقي بعد قسط الشهر {formatMoney(planRemaining(plan, monthKeyValue))}
                         {plan.note ? ` · ${plan.note}` : ''}
                       </span>
                     </div>
@@ -782,6 +847,14 @@ function EmployeeDialog({
                       months: Math.max(1, parseNum(e.target.value) || 1),
                     }))
                   }
+                />
+              </label>
+              <label>
+                <span>اعتمدها</span>
+                <input
+                  value={draftAdvance.approvedBy}
+                  placeholder="اسم المعتمد"
+                  onChange={(e) => setDraftAdvance((prev) => ({ ...prev, approvedBy: e.target.value }))}
                 />
               </label>
               <label>
@@ -851,39 +924,93 @@ function ExpiryPreview({ dateValue }: { dateValue: string }) {
 
 export default HrApp
 
-function TransactionsSection({ employees, transactions, monthKeyValue, onChange, onAdvancePlan }: {
+function TransactionsSection({ employees, transactions, monthKeyValue, onChange, onAdvancePlan, onUpdatePlan }: {
   employees: Employee[]; transactions: HrTransaction[]; monthKeyValue: string
   onChange: (t: HrTransaction[]) => void; onAdvancePlan: (empId: string, plan: AdvancePlan) => void
+  onUpdatePlan: (empId: string, planId: string, patch: (plan: AdvancePlan) => AdvancePlan) => void
 }) {
-  const [draft, setDraft] = useState({ employeeId: '', kind: 'advance' as 'advance'|'deduction', amount: 0, date: `${monthKeyValue}-01`, reason: '', repaymentMethod: 'خصم من الراتب', status: 'نشطة', months: 1 })
+  const [draft, setDraft] = useState({ employeeId: '', kind: 'advance' as 'advance'|'deduction', amount: 0, date: `${monthKeyValue}-01`, reason: '', approvedBy: '', repaymentMethod: 'خصم من الراتب', status: 'نشطة', months: 1 })
+  const planOf = (t: HrTransaction) => employees.find(e => e.id === t.employeeId)?.advancePlans?.find(pl => pl.id === `adv-${t.id}`)
   const add = () => {
     const emp = employees.find(e => e.id === draft.employeeId) || employees[0]
     if (!emp || draft.amount <= 0) { window.alert('اختر الموظف وأدخل المبلغ'); return }
-    const tx: HrTransaction = { ...draft, id: `tx-${Date.now()}`, employeeId: emp.id, employeeName: emp.name, branch: emp.branch || '' }
-    if (draft.kind === 'advance' && draft.months > 1) {
-      onAdvancePlan(emp.id, { id: `adv-${tx.id}`, amount: draft.amount, months: draft.months, startKey: draft.date.slice(0,7), note: draft.reason })
+    if (draft.kind === 'deduction' && !draft.reason.trim()) { window.alert('أدخل سبب الخصم — الخصم بدون سبب يظهر في التنبيهات'); return }
+    const status = draft.kind === 'deduction' ? (draft.status === 'قيد الاعتماد' ? 'قيد الاعتماد' : 'معتمد') : 'نشطة'
+    const tx: HrTransaction = { ...draft, status, id: `tx-${Date.now()}`, employeeId: emp.id, employeeName: emp.name, branch: emp.branch || '' }
+    if (draft.kind === 'advance') {
+      onAdvancePlan(emp.id, { id: `adv-${tx.id}`, amount: draft.amount, months: Math.max(1, draft.months), startKey: draft.date.slice(0,7), note: draft.reason, approvedBy: draft.approvedBy, status: 'active', pausedMonths: [], installmentOverrides: {}, payments: [] })
     }
     onChange([tx, ...transactions])
     setDraft(d => ({ ...d, amount: 0, reason: '' }))
   }
+  const setStatus = (t: HrTransaction, status: string) => {
+    onChange(transactions.map(x => x.id === t.id ? { ...x, status } : x))
+    if (t.kind === 'advance') {
+      onUpdatePlan(t.employeeId, `adv-${t.id}`, (pl) => ({ ...pl, status: status === 'ملغاة' ? 'cancelled' : status === 'مسددة' ? 'settled' : 'active' }))
+    }
+  }
+  const removeTx = (t: HrTransaction) => {
+    if (!window.confirm('حذف هذا السجل؟ سيتوقف احتسابه في الرواتب.')) return
+    onChange(transactions.filter(x => x.id !== t.id))
+    if (t.kind === 'advance') onUpdatePlan(t.employeeId, `adv-${t.id}`, (pl) => ({ ...pl, status: 'cancelled' }))
+  }
+  const togglePause = (t: HrTransaction) => {
+    onUpdatePlan(t.employeeId, `adv-${t.id}`, (pl) => {
+      const paused = pl.pausedMonths ?? []
+      return { ...pl, pausedMonths: paused.includes(monthKeyValue) ? paused.filter(k => k !== monthKeyValue) : [...paused, monthKeyValue] }
+    })
+  }
+  const adjustInstallment = (t: HrTransaction) => {
+    const plan = planOf(t)
+    const current = plan ? planState(plan, monthKeyValue).installment : 0
+    const raw = window.prompt(`قسط شهر ${monthKeyValue} الجديد (الحالي ${current}) — يمدّد أو يقصّر مدة السداد تلقائيًا`, String(current))
+    if (raw === null) return
+    const value = parseNum(raw)
+    if (value < 0) { window.alert('أدخل مبلغًا صحيحًا'); return }
+    onUpdatePlan(t.employeeId, `adv-${t.id}`, (pl) => ({ ...pl, installmentOverrides: { ...(pl.installmentOverrides ?? {}), [monthKeyValue]: value }, pausedMonths: (pl.pausedMonths ?? []).filter(k => k !== monthKeyValue) }))
+  }
+  const recordPayment = (t: HrTransaction) => {
+    const raw = window.prompt('مبلغ سداد إضافي اليوم (فوق قسط الشهر)', '')
+    if (raw === null) return
+    const value = parseNum(raw)
+    if (value <= 0) { window.alert('أدخل مبلغًا صحيحًا'); return }
+    const today = new Date()
+    const date = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`
+    onUpdatePlan(t.employeeId, `adv-${t.id}`, (pl) => ({ ...pl, payments: [...(pl.payments ?? []), { id: `pay-${Date.now()}`, date, amount: value, note: 'سداد إضافي' }] }))
+  }
   return (
     <section className="hr-sheet" aria-label="السلف والخصومات الموثقة">
-      <div className="hr-sheet-head"><h2>السلف والخصومات الموثقة</h2><p>تظهر في مسير شهرها؛ السلفة على أكثر من شهر تُقسّط تلقائيًا</p></div>
+      <div className="hr-sheet-head"><h2>الخصومات والسلفيات</h2><p>كل خصم بسجل مستقل (تاريخ وسبب ومن اعتمده وحالة) ويُخصم من راتب شهره · السلفة تُقسّط شهريًا ويظهر قسط الشهر والمتبقي بعد القسط، مع إيقاف أو تعديل قسط شهر وسجل سداد إضافي</p></div>
       <div className="hr-toolbar">
         <select value={draft.employeeId} onChange={e=>setDraft({...draft,employeeId:e.target.value})} aria-label="الموظف"><option value="">اختر الموظف</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name} — {workLocationOf(e)}</option>)}</select>
         <select value={draft.kind} onChange={e=>setDraft({...draft,kind:e.target.value as 'advance'|'deduction'})}><option value="advance">سلفة</option><option value="deduction">خصم</option></select>
         <input type="number" min="0" step="0.01" placeholder="المبلغ" value={draft.amount||''} onChange={e=>setDraft({...draft,amount:parseNum(e.target.value)})} />
         <input type="date" value={draft.date} onChange={e=>setDraft({...draft,date:e.target.value})} />
-        <input placeholder="السبب" value={draft.reason} onChange={e=>setDraft({...draft,reason:e.target.value})} />
-        <input placeholder="طريقة السداد" value={draft.repaymentMethod} onChange={e=>setDraft({...draft,repaymentMethod:e.target.value})} />
-        <input type="number" min="1" step="1" title="عدد أشهر التقسيط للسلفة" value={draft.months||''} onChange={e=>setDraft({...draft,months:Math.max(1,parseNum(e.target.value)||1)})} />
+        <input placeholder={draft.kind === 'deduction' ? 'سبب الخصم (إلزامي)' : 'السبب / ملاحظة'} value={draft.reason} onChange={e=>setDraft({...draft,reason:e.target.value})} />
+        <input placeholder="اعتمده" value={draft.approvedBy} onChange={e=>setDraft({...draft,approvedBy:e.target.value})} />
+        {draft.kind === 'advance' && <input placeholder="طريقة السداد" value={draft.repaymentMethod} onChange={e=>setDraft({...draft,repaymentMethod:e.target.value})} />}
+        {draft.kind === 'advance' && <input type="number" min="1" step="1" title="عدد أشهر التقسيط" value={draft.months||''} onChange={e=>setDraft({...draft,months:Math.max(1,parseNum(e.target.value)||1)})} />}
+        {draft.kind === 'deduction' && <select value={draft.status} onChange={e=>setDraft({...draft,status:e.target.value})}><option>معتمد</option><option>قيد الاعتماد</option></select>}
         <button type="button" onClick={add}>إضافة</button>
       </div>
-      <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>التاريخ</th><th>السبب</th><th>طريقة السداد</th><th>الحالة</th><th>إجراءات</th></tr></thead>
-      <tbody>{transactions.map(t=>(<tr key={t.id}><td>{t.employeeName}</td><td>{t.kind==='advance'?`سلفة${t.months>1?` على ${t.months} شهر`:''}`:'خصم'}</td><td>{formatMoney(t.amount)}</td><td>{formatDateAr(t.date)}</td><td className="note-cell">{t.reason||'—'}</td><td>{t.repaymentMethod}</td>
-        <td><select value={t.status} onChange={e=>onChange(transactions.map(x=>x.id===t.id?{...x,status:e.target.value}:x))}><option>نشطة</option><option>مسددة</option><option>ملغاة</option></select></td>
-        <td><button type="button" className="tiny danger" onClick={()=>{if(window.confirm('حذف هذا السجل؟'))onChange(transactions.filter(x=>x.id!==t.id))}}>حذف</button></td></tr>))}</tbody></table></div>
-      {transactions.length===0 && <p className="hr-empty">لا سلف أو خصومات موثقة بعد.</p>}
+      {draft.kind === 'advance' && draft.amount > 0 && <p className="hr-empty">القسط الشهري: {formatMoney(draft.amount / Math.max(1, draft.months))} ر.س على {Math.max(1, draft.months)} شهر</p>}
+      <div className="hr-table-wrap"><table className="hr-table"><thead><tr><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>قسط هذا الشهر</th><th>المتبقي بعد القسط</th><th>التاريخ</th><th>السبب</th><th>اعتمده</th><th>الحالة</th><th>إجراءات</th></tr></thead>
+      <tbody>{transactions.map(t=>{const plan = t.kind === 'advance' ? planOf(t) : undefined; const st = plan ? planState(plan, monthKeyValue) : null; const paused = plan?.pausedMonths?.includes(monthKeyValue); return (
+        <tr key={t.id}><td>{t.employeeName}</td><td>{t.kind==='advance'?`سلفة على ${t.months || 1} شهر`:'خصم'}</td><td>{formatMoney(t.amount)}</td>
+        <td>{st ? formatMoney(st.installment) : '—'}</td><td>{st ? formatMoney(st.remainingAfter) : '—'}</td>
+        <td>{formatDateAr(t.date)}</td><td className="note-cell">{t.reason||'—'}{plan && (plan.payments ?? []).length > 0 ? <div>سداد إضافي: {(plan.payments ?? []).map(x=>`${x.date}: ${formatMoney(x.amount)}`).join(' · ')}</div> : null}</td><td>{t.approvedBy || '—'}</td>
+        <td><select value={t.status} onChange={e=>setStatus(t,e.target.value)}>
+          {t.kind === 'advance' ? <><option>نشطة</option><option>مسددة</option><option>ملغاة</option></> : <><option>معتمد</option><option>قيد الاعتماد</option><option>ملغي</option><option>نشطة</option></>}
+        </select></td>
+        <td><div className="hr-actions">
+          {t.kind === 'advance' && plan && <>
+            <button type="button" className="tiny" onClick={()=>togglePause(t)}>{paused ? 'استئناف قسط الشهر' : 'إيقاف قسط الشهر'}</button>
+            <button type="button" className="tiny" onClick={()=>adjustInstallment(t)}>تعديل قسط الشهر</button>
+            <button type="button" className="tiny" onClick={()=>recordPayment(t)}>سداد إضافي</button>
+          </>}
+          <button type="button" className="tiny danger" onClick={()=>removeTx(t)}>حذف</button>
+        </div></td></tr>)})}</tbody></table></div>
+      {transactions.length===0 && <p className="hr-empty">لا خصومات أو سلفيات موثقة بعد.</p>}
     </section>
   )
 }
