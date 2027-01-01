@@ -8,6 +8,7 @@ import {
 import {
   ALL_STORE_KEYS,
   FARS_ACCESS_SQL,
+  OFFERS_STORE_KEY,
   allowedStoreKeys,
   mergeAccountantStores,
   type FarsAccess,
@@ -307,6 +308,22 @@ async function fetchCloudRow(): Promise<{ payload: FullBackup; updatedAt: string
   // قبل SQL الفصل، أو قبل ترحيل الصفوف: الصف الموحّد للمالك/المحاسب فقط
   return fetchLegacyRow()
 }
+/**
+ * حذف الأكواد المقصود من المالك قد يصغّر مخزن العروض كثيرًا دفعة واحدة.
+ * لا يُعفى من حارس النسخة الفارغة إلا بعلامة حذف أحدث من السحابية وبنية
+ * عروض/منيو سليمة؛ النسخة الفارغة أو القديمة لا تحمل علامة جديدة.
+ */
+function intentionalOffersDeletion(local: unknown, remote: unknown): boolean {
+  if (currentAccess?.role !== 'owner') return false
+  const rec = (v: unknown): Record<string, unknown> | null =>
+    v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null
+  const l = rec(local); const r = rec(remote)
+  if (!l || !Array.isArray(l.offers) || !Array.isArray(l.codes) || !Array.isArray(l.menu)) return false
+  const localAt = typeof l.codesDeletedAt === 'string' ? Date.parse(l.codesDeletedAt) : NaN
+  const remoteAt = r && typeof r.codesDeletedAt === 'string' ? Date.parse(r.codesDeletedAt) : NaN
+  return Number.isFinite(localAt) && (!Number.isFinite(remoteAt) || localAt > remoteAt)
+}
+
 async function pushSplitRows(payload: FullBackup, remoteRows: SplitRow[]): Promise<string> {
   const { url, anonKey } = getCloudConfig()
   const keys = allowedKeys()
@@ -315,7 +332,8 @@ async function pushSplitRows(payload: FullBackup, remoteRows: SplitRow[]): Promi
   const size = (v: unknown) => JSON.stringify(v ?? null).length
   for (const row of remoteRows) {
     const local = payload.stores[row.store_key]
-    if (size(row.payload) > 2000 && size(local) < size(row.payload) / 4) {
+    if (size(row.payload) > 2000 && size(local) < size(row.payload) / 4 &&
+        !(row.store_key === OFFERS_STORE_KEY && intentionalOffersDeletion(local, row.payload))) {
       restoreForRole(splitPayload(remoteRows).payload)
       clearDirty()
       throw new Error('أُلغي حفظ نسخة فارغة أو ناقصة وحُمّلت النسخة السحابية.')

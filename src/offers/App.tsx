@@ -40,6 +40,7 @@ async function codePng(code:OfferCode,offer?:Offer){
 
 export default function App(){
  if(cloudAccess()?.role==='cashier')return <CashierApp/>
+ const isOwner=cloudAccess()?.role==='owner'
  const [store,setStore]=useState<OffersStore>(()=>loadStore())
  const [form,setForm]=useState({title:'',description:'',advertiser:'',campaign:'',branch:'all' as OfferBranch,expires:'',count:20,itemId:'',benefitType:'free' as BenefitType,discountValue:20,discountUnit:'percent' as 'percent'|'sar'})
  const [selected,setSelected]=useState('')
@@ -87,6 +88,25 @@ export default function App(){
   setMsg(`تم حذف: ${x.name}`)
  }
  function addCodes(o:Offer){const n=Number(prompt('عدد الأكواد الإضافية؟','20'));if(!n||n<1)return;const existing=new Set(store.codes.map(c=>c.code));const codes:OfferCode[]=[];for(let i=0;i<Math.min(500,n);i++){const code=makeCode(existing);existing.add(code);codes.push({id:newId('code'),offerId:o.id,code,usedAt:'',usedBranch:''})}update({...store,codes:[...codes,...store.codes]})}
+ function deleteCode(c:OfferCode){
+  if(!isOwner)return
+  if(!confirm(`حذف الكود ${c.code} نهائيًا؟ لن يعمل بعد الحذف${c.usedAt?' وسيختفي من سجل الاستخدام':''}، ولا يمكن التراجع.`))return
+  update({...store,codes:store.codes.filter(x=>x.id!==c.id),codesDeletedAt:new Date().toISOString()})
+  if(extractCode(input)===c.code)setInput('')
+  setMsg(`تم حذف الكود ${c.code}`)
+ }
+ function deleteAllCodes(){
+  if(!isOwner)return
+  const targets=selected?store.codes.filter(c=>c.offerId===selected):store.codes
+  if(!targets.length)return
+  const used=targets.filter(c=>c.usedAt).length
+  const scope=selected?`كل أكواد هذا العرض (${targets.length})`:`كل الأكواد (${targets.length})`
+  if(!confirm(`حذف ${scope} نهائيًا؟${used?` منها ${used} مستخدم وستختفي من سجل الاستخدام.`:''} العروض وأصناف المنيو تبقى، ولا يمكن التراجع.`))return
+  const ids=new Set(targets.map(c=>c.id))
+  update({...store,codes:store.codes.filter(c=>!ids.has(c.id)),codesDeletedAt:new Date().toISOString()})
+  if(ids.has(found?.id||''))setInput('')
+  setMsg(`تم حذف ${targets.length} كود`)
+ }
  function redeem(){
   if(!found||!foundOffer)return
   if(found.usedAt){setMsg('الكود مستخدم سابقًا');return}
@@ -115,7 +135,8 @@ export default function App(){
   }catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))setMsg('تعذر إنشاء صورة الكود')}
   finally{setExporting('')}
  }
- const shownCodes=store.codes.filter(c=>!selected||c.offerId===selected).slice(0,200)
+ const filteredCodes=store.codes.filter(c=>!selected||c.offerId===selected)
+ const shownCodes=filteredCodes.slice(0,200)
 
  return <div className="q-app">
   <header className="q-top"><div><h1>العروض والأكواد — شاورما بسيط</h1><p>كود فريد لكل عميل ومعلن/حملة، يُستخدم مرة واحدة ويتتبع مصدر العميل والفرع والوقت</p></div>
@@ -203,7 +224,9 @@ export default function App(){
    </article>})}</div>
   </section>
 
-  <section className="q-section o-print"><div className="q-head"><h2>الأكواد {selected?`(${shownCodes.length})`:''}</h2></div>
+  <section className="q-section o-print"><div className="q-head"><h2>الأكواد ({filteredCodes.length})</h2>
+   {isOwner&&filteredCodes.length>0&&<button type="button" onClick={deleteAllCodes}>{selected?`حذف كل أكواد هذا العرض (${filteredCodes.length})`:`حذف كل الأكواد (${filteredCodes.length})`}</button>}</div>
+   {!filteredCodes.length&&<p className="q-empty">لا أكواد</p>}
    <div className="o-grid">{shownCodes.map(c=>{const o=offerById.get(c.offerId);return <article className={`o-code ${c.usedAt?'used':''}`} key={c.id}>
     <QrImg code={c.code}/><strong dir="ltr">{c.code}</strong><span>عرض خاص — شاورما بسيط</span><small>قدّم الكود للكاشير للاستفادة من العرض</small><small>{o?branchLabel(o.branch):''}{o?.expires?` · ينتهي ${o.expires}`:''}</small>
     <small>{c.usedAt?`مستخدم ${fmtDate(c.usedAt)} · ${branchLabel(c.usedBranch||'all')}`:'متاح'}</small>
@@ -211,9 +234,10 @@ export default function App(){
      <button type="button" disabled={exporting===c.id} onClick={()=>exportCodeImage(c,false)}>{exporting===c.id?'جارٍ الإنشاء…':'تنزيل صورة PNG'}</button>
      <button type="button" disabled={exporting===c.id} onClick={()=>exportCodeImage(c,true)}>مشاركة الصورة</button>
      <button type="button" onClick={()=>{navigator.clipboard?.writeText(c.code);setMsg('نُسخ الكود')}}>نسخ</button>
+     {isOwner&&<button type="button" onClick={()=>deleteCode(c)}>حذف الكود</button>}
     </div>
    </article>})}</div>
-   {store.codes.length>shownCodes.length&&<p>تُعرض أول 200 — اختر عرضًا أو صدّر CSV للكل.</p>}
+   {filteredCodes.length>shownCodes.length&&<p>تُعرض أول 200 من {filteredCodes.length} — صدّر CSV للكل.</p>}
   </section>
 
   <section className="q-section"><div className="q-head"><h2>سجل الاستخدام</h2></div>
