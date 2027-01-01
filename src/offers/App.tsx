@@ -136,12 +136,21 @@ export default function App(){
    {itemForm.id&&<button type="button" onClick={()=>setItemForm({id:'',name:'',price:'',category:'الشاورما'})}>إلغاء التعديل</button>}</div>
    {!menu.length&&<p className="q-empty">لا أصناف — أضف أول صنف من النموذج أعلاه</p>}
    {menuCategories.map(cat=><div key={cat}><h3>{cat}</h3><div className="o-grid">{menu.filter(x=>x.category===cat).map(x=><article key={x.id} className="o-code">
+    {itemForm.id===x.id?<>
+     <label>اسم الصنف<input autoFocus value={itemForm.name} onChange={e=>setItemForm({...itemForm,name:e.target.value})}/></label>
+     <label>السعر (ريال)<input value={itemForm.price} onChange={e=>setItemForm({...itemForm,price:e.target.value})}/></label>
+     <label>القسم<input value={itemForm.category} onChange={e=>setItemForm({...itemForm,category:e.target.value})} list="o-categories"/></label>
+     <div className="q-actions">
+      <button type="button" className="o-use" onClick={saveItem}>حفظ التعديل</button>
+      <button type="button" onClick={()=>setItemForm({id:'',name:'',price:'',category:'الشاورما'})}>إلغاء</button>
+     </div>
+    </>:<>
     <strong>{x.name}</strong><span>{x.price} ريال</span>{form.itemId===x.id&&<small>مختار ✓</small>}
     <div className="q-actions">
      <button type="button" onClick={()=>{setForm(f=>({...f,itemId:x.id}));setMsg(`اختير: ${x.name} — ${x.price} ريال`);window.scrollTo({top:0,behavior:'smooth'})}}>اختيار للكود</button>
      <button type="button" onClick={()=>setItemForm({id:x.id,name:x.name,price:x.price,category:x.category})}>تعديل</button>
      <button type="button" onClick={()=>deleteItem(x)}>حذف</button>
-    </div></article>)}</div></div>)}
+    </div></>}</article>)}</div></div>)}
   </section>
 
   <section className="q-section"><div className="q-head"><h2>تتبع المعلنين والحملات</h2></div>
