@@ -1,0 +1,7 @@
+.d-table-wrap { overflow-x: auto; margin-top: 12px; }
+.d-table { width: 100%; border-collapse: collapse; min-width: 640px; }
+.d-table th, .d-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: start; }
+.d-table th { color: var(--muted); font-weight: 600; }
+.d-table .d-branch-row td { background: var(--paper); font-weight: 600; }
+.d-rates { margin-top: 14px; }
+.d-preview { margin: 0; color: var(--muted); }

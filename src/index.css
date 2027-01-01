@@ -466,6 +466,111 @@
   margin: 0;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.expense-filter {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.expense-search input {
+  width: 100%;
+  border: 1px solid var(--red-line);
+  border-radius: 12px;
+  padding: 0.7rem 0.9rem;
+  font: inherit;
+  background: #fff;
+}
+
+.expense-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.expense-chips .chip {
+  appearance: none;
+  border: 1px solid var(--red-line);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.expense-chips .chip.on,
+.expense-chips .chip:hover {
+  background: var(--red);
+  color: #fff;
+  border-color: var(--red);
+}
+
+.expense-sections {
+  display: grid;
+  gap: 1rem;
+}
+
+.expense-section {
+  border: 1px solid var(--red-line);
+  border-radius: var(--radius);
+  background: #fffafb;
+  padding: 0.85rem;
+}
+
+.expense-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+
+.expense-section-head h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  color: var(--red-dark);
+  font-size: 1.08rem;
+}
+
+.expense-section-head p {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.expense-empty {
+  margin: 0;
+  padding: 0.6rem 0.2rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.expense-section-row td {
+  background: var(--red-line);
+  color: var(--red-dark);
+  font-weight: 700;
+  font-family: var(--font-display);
+}
+
+.expense-section-total td {
+  color: var(--red-dark);
+  font-weight: 600;
+}
+
 .field-label-row {
   display: flex;
   align-items: center;
@@ -598,7 +703,8 @@
   color: #fff;
 }
 
-.field input {
+.field input,
+.field select {
   width: 100%;
   padding: 0.75rem 0.9rem;
   border-radius: 10px;
@@ -609,7 +715,8 @@
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.field input:focus {
+.field input:focus,
+.field select:focus {
   border-color: var(--red);
   box-shadow: 0 0 0 3px var(--accent-glow);
 }
