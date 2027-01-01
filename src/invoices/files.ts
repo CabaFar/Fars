@@ -117,25 +117,25 @@ export async function removeStoredFile(inv: InvoiceRecord): Promise<void> {
 }
 
 export const INVOICES_BUCKET_SQL = `-- تفعيل تخزين ملفات الفواتير الخاص (مرة واحدة في Supabase SQL Editor)
--- بكت خاص: لا وصول عام، المالك والمحاسب المفعّلان في fars_access فقط.
+-- بكت خاص: لا وصول عام، لمن له صفحة الفواتير في إدارة الحسابات فقط.
 insert into storage.buckets (id, name, public)
 values ('fars-invoices', 'fars-invoices', false)
 on conflict (id) do update set public = false;
 
 drop policy if exists "fars_invoices_read" on storage.objects;
 create policy "fars_invoices_read" on storage.objects for select to authenticated
-using (bucket_id = 'fars-invoices' and public.fars_current_role() is not null);
+using (bucket_id = 'fars-invoices' and public.fars_can_page('invoices'));
 
 drop policy if exists "fars_invoices_insert" on storage.objects;
 create policy "fars_invoices_insert" on storage.objects for insert to authenticated
-with check (bucket_id = 'fars-invoices' and public.fars_current_role() is not null);
+with check (bucket_id = 'fars-invoices' and public.fars_can_page('invoices'));
 
 drop policy if exists "fars_invoices_update" on storage.objects;
 create policy "fars_invoices_update" on storage.objects for update to authenticated
-using (bucket_id = 'fars-invoices' and public.fars_current_role() is not null)
-with check (bucket_id = 'fars-invoices' and public.fars_current_role() is not null);
+using (bucket_id = 'fars-invoices' and public.fars_can_page('invoices'))
+with check (bucket_id = 'fars-invoices' and public.fars_can_page('invoices'));
 
 drop policy if exists "fars_invoices_delete" on storage.objects;
 create policy "fars_invoices_delete" on storage.objects for delete to authenticated
-using (bucket_id = 'fars-invoices' and public.fars_current_role() is not null);
+using (bucket_id = 'fars-invoices' and public.fars_can_page('invoices'));
 `

@@ -124,3 +124,19 @@
   color: #b42318;
   font-weight: 600;
 }
+.settings-card { margin-bottom: 1rem; }
+.settings-form select {
+  box-sizing: border-box; width: 100%; border: 1px solid var(--line, #f0c9cf);
+  border-radius: 12px; padding: 0.75rem 0.85rem; font: inherit; background: #fff;
+}
+.settings-pages {
+  flex: 1 1 100%; border: 1px solid var(--line, #f0c9cf); border-radius: 12px;
+  display: flex; flex-wrap: wrap; gap: 0.6rem 1.2rem; padding: 0.9rem;
+}
+.settings-pages legend { font-weight: 700; padding: 0 0.4rem; }
+.settings-check { display: inline-flex !important; flex: none !important; align-items: center; gap: 0.4rem; }
+.settings-check input { width: auto !important; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.settings-table-wrap { overflow-x: auto; }
+.settings-row-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.settings-row-actions button { padding: 0.3rem 0.7rem; }

@@ -200,10 +200,16 @@
   cursor: wait;
 }
 
-/* المحاسب: المحاسبة والكاش فقط — إخفاء روابط المخزون/الموارد وشريط النسخ الكامل */
-body.fars-accountant a[href="./inventory.html"],
-body.fars-accountant a[href="./hr.html"],
-body.fars-accountant a[href="./quality.html"],
-body.fars-accountant .sys-backup {
+/* الحسابات المقيدة: إخفاء روابط الصفحات غير المسموحة وشريط النسخ الكامل */
+body.fars-restricted .sys-backup { display: none !important; }
+body.fars-restricted:not(.fars-allow-accounting) a[href="./"],
+body.fars-restricted:not(.fars-allow-cash) a[href="./cash.html"],
+body.fars-restricted:not(.fars-allow-invoices) a[href="./invoices.html"],
+body.fars-restricted:not(.fars-allow-delivery) a[href="./delivery.html"],
+body.fars-restricted:not(.fars-allow-reports) a[href="./reports.html"],
+body.fars-restricted:not(.fars-allow-offers) a[href="./offers.html"],
+body.fars-restricted:not(.fars-allow-inventory) a[href="./inventory.html"],
+body.fars-restricted:not(.fars-allow-hr) a[href="./hr.html"],
+body.fars-restricted:not(.fars-allow-quality) a[href="./quality.html"] {
   display: none !important;
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import type { Session } from '@supabase/supabase-js'
 import { getBrandId } from './brand'
 import { fetchAccess } from './access'
-import { canAccessPage, type FarsPage, type FarsRole } from './accessLogic'
+import { FARS_PAGES, branchLabel, canAccessPage, roleLabel, type FarsAccess, type FarsPage } from './accessLogic'
 import {
   cloudConfigured,
   loadCloudFileConfig,
@@ -11,7 +11,7 @@ import {
   saveCloudConfig,
   setCloudAccessToken,
   setCloudAuthorized,
-  setCloudRole,
+  setCloudAccess,
 } from './cloudSync'
 import { getSupabase, resetSupabaseClient } from './supabaseClient'
 import SettingsPage from './SettingsPage'
@@ -27,11 +27,7 @@ type AuthStatus =
   | 'forbidden'
   | 'otp'
 
-type SignedInUser = {
-  email: string
-  role: FarsRole
-  setupRequired: boolean
-}
+type SignedInUser = FarsAccess & { setupRequired: boolean }
 
 const EMAIL_OTP_ENABLED = true
 const OTP_TRUST_MS = 30 * 24 * 60 * 60 * 1000
@@ -104,11 +100,17 @@ export default function AuthGate({
   useEffect(() => {
     if (!isFars) return
     document.body.classList.toggle('fars-accountant', user?.role === 'accountant')
+    document.body.classList.toggle('fars-cashier', user?.role === 'cashier')
     document.body.classList.toggle('fars-owner', user?.role === 'owner')
-    return () => {
-      document.body.classList.remove('fars-accountant', 'fars-owner')
+    document.body.classList.toggle('fars-restricted', Boolean(user && user.role !== 'owner'))
+    for (const page of FARS_PAGES) {
+      document.body.classList.toggle(`fars-allow-${page.id}`, Boolean(user && canAccessPage(user, page.id)))
     }
-  }, [isFars, user?.role])
+    return () => {
+      document.body.classList.remove('fars-accountant', 'fars-cashier', 'fars-owner', 'fars-restricted',
+        ...FARS_PAGES.map((page) => `fars-allow-${page.id}`))
+    }
+  }, [isFars, user])
 
   useEffect(() => {
     if (!isFars) {
@@ -120,8 +122,20 @@ export default function AuthGate({
 
     async function enter(session: Session) {
       const sessionEmail = session.user.email ?? ''
-      if (EMAIL_OTP_ENABLED && sessionEmail && !deviceVerified(sessionEmail)) {
-        // كلمة المرور صحيحة؛ لا تُحمّل أي بيانات قبل كود التحقق بالإيميل
+      setCloudAccessToken(session.access_token)
+      if (!cancelled) setStatus('preparing')
+      const access = await fetchAccess(sessionEmail)
+      if (cancelled) return
+      if (access.kind !== 'granted') {
+        setCloudAuthorized(false)
+        setCloudAccess(null)
+        setUser(null)
+        setError(access.kind === 'error' ? access.message : null)
+        setStatus('no-access')
+        return
+      }
+      // كود الإيميل للمالك والمحاسب؛ الكاشير بكلمة المرور فقط لجهاز الفرع
+      if (EMAIL_OTP_ENABLED && access.access.role !== 'cashier' && sessionEmail && !deviceVerified(sessionEmail)) {
         setCloudAuthorized(false)
         setOtpEmail(sessionEmail)
         if (!cancelled) setStatus('otp')
@@ -136,22 +150,10 @@ export default function AuthGate({
         }
         return
       }
-      setCloudAccessToken(session.access_token)
-      if (!cancelled) setStatus('preparing')
-      const access = await fetchAccess(sessionEmail)
-      if (cancelled) return
-      if (access.kind !== 'granted') {
-        setCloudAuthorized(false)
-        setCloudRole(null)
-        setUser(null)
-        setError(access.kind === 'error' ? access.message : null)
-        setStatus('no-access')
-        return
-      }
-      setUser({ email: access.email, role: access.role, setupRequired: access.setupRequired })
-      setCloudRole(access.role)
+      setUser({ ...access.access, setupRequired: access.setupRequired })
+      setCloudAccess(access.access)
       setCloudAuthorized(true)
-      if (!canAccessPage(access.role, page)) {
+      if (!canAccessPage(access.access, page)) {
         setStatus('forbidden')
         return
       }
@@ -190,7 +192,7 @@ export default function AuthGate({
         } else if (statusRef.current === 'signed-in' || statusRef.current === 'forbidden') {
           setCloudAccessToken(null)
           setCloudAuthorized(false)
-          setCloudRole(null)
+          setCloudAccess(null)
           setUser(null)
           setShowSettings(false)
           setStatus('signed-out')
@@ -344,7 +346,7 @@ export default function AuthGate({
       await supabase.auth.signOut()
       setCloudAccessToken(null)
       setCloudAuthorized(false)
-      setCloudRole(null)
+      setCloudAccess(null)
       setUser(null)
       setShowSettings(false)
       preparedRef.current = false
@@ -359,7 +361,7 @@ export default function AuthGate({
     <div className="auth-toolbar">
       {user && (
         <span className="auth-role">
-          {user.role === 'owner' ? 'الحساب الرئيسي' : 'المحاسب'} ·{' '}
+          {user.displayName || roleLabel(user.role)} · {branchLabel(user.branch)} ·{' '}
           <span dir="ltr">{user.email}</span>
         </span>
       )}
@@ -369,7 +371,7 @@ export default function AuthGate({
           className="auth-tool-btn"
           onClick={() => setShowSettings((value) => !value)}
         >
-          {showSettings ? 'الداشبورد' : 'الإعدادات'}
+          {showSettings ? 'الداشبورد' : 'إدارة الحسابات'}
         </button>
       )}
       <button
@@ -426,11 +428,12 @@ export default function AuthGate({
           <section className="auth-card">
             <h1 className="auth-title">لا توجد صلاحية</h1>
             <p className="auth-subtitle">
-              هذه الصفحة غير متاحة لحساب المحاسب. المتاح لك: المحاسبة والكاش وتطبيقات التوصيل والفواتير فقط.
+              هذه الصفحة غير متاحة لحسابك. الصفحات المسموحة لك ظاهرة أسفل.
             </p>
             <div className="auth-links">
-              <a href="./">المحاسبة</a>
-              <a href="./cash.html">الكاش</a>
+              {user && FARS_PAGES.filter((p) => canAccessPage(user, p.id)).map((p) => (
+                <a key={p.id} href={p.href}>{p.label}</a>
+              ))}
             </div>
           </section>
         </main>
@@ -447,7 +450,7 @@ export default function AuthGate({
             <h1 className="auth-title">الحساب غير مفعّل</h1>
             <p className="auth-subtitle">
               سجّلت الدخول بنجاح، لكن بريدك غير مفعّل في صلاحيات الداشبورد، لذلك لا
-              تظهر أي بيانات. اطلب من المالك تفعيل بريدك من صفحة الإعدادات.
+              تظهر أي بيانات. اطلب من المالك تفعيل بريدك من إدارة الحسابات.
             </p>
             {error && (
               <p className="auth-form-error" role="alert">
@@ -560,8 +563,8 @@ export default function AuthGate({
         <h1 className="auth-title">شاورما بسيط</h1>
         <p className="auth-subtitle">
           {mode === 'sign-in'
-            ? 'سجّل الدخول بالحساب الرئيسي أو حساب المحاسب المفعّل.'
-            : 'إنشاء حساب للمحاسب بعد تفعيل بريده من المالك في الإعدادات. حساب غير مفعّل لا يرى أي بيانات.'}
+            ? 'سجّل الدخول بحساب المالك أو المحاسب أو الكاشير المفعّل.'
+            : 'إنشاء حساب لموظف فعّل المالك بريده في إدارة الحسابات. حساب غير مفعّل لا يرى أي بيانات.'}
         </p>
         <form className="auth-form" onSubmit={(event) => void handleAuth(event)}>
           <label className="auth-label">
@@ -615,7 +618,7 @@ export default function AuthGate({
               setNotice(null)
             }}
           >
-            {mode === 'sign-in' ? 'محاسب جديد؟ إنشاء حساب' : 'لديك حساب؟ تسجيل الدخول'}
+            {mode === 'sign-in' ? 'موظف جديد؟ إنشاء حساب' : 'لديك حساب؟ تسجيل الدخول'}
           </button>
           {mode === 'sign-in' && (
             <button type="button" className="auth-switch" disabled={submitting} onClick={() => void handleResetRequest()}>

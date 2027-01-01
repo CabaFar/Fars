@@ -8,6 +8,7 @@ import {
   prepareCloud,
   readSavedCloudConfig,
   restoreFromCloud,
+  cloudRole,
   saveCloudConfig,
   subscribeCloudStatus,
 } from './cloudSync'
@@ -43,6 +44,7 @@ export function BackupBar() {
   const [copied, setCopied] = useState(false)
   const [editConfig, setEditConfig] = useState(false)
   const isFars = getBrandId() === 'fars'
+  const restricted = isFars && cloudRole() !== null && cloudRole() !== 'owner'
 
   useEffect(() => subscribeCloudStatus(() => setStatus(getCloudStatus())), [])
 
@@ -137,7 +139,7 @@ export function BackupBar() {
           </p>
         )}
       </div>
-      <div className="sys-backup-actions">
+      {!restricted && <div className="sys-backup-actions">
         <button type="button" onClick={downloadBackup} disabled={busy}>
           تنزيل كل البيانات
         </button>
@@ -174,8 +176,8 @@ export function BackupBar() {
             e.target.value = ''
           }}
         />
-      </div>
-      {isFars && (!status.configured || editConfig) && (
+      </div>}
+      {isFars && !restricted && (!status.configured || editConfig) && (
         <form
           className="sys-backup-cloud"
           onSubmit={(e) => {

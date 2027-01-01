@@ -1,18 +1,27 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { listAccessRows, setAccessActive, upsertAccountant, type AccessRow } from './access'
-import { FARS_ACCESS_SQL } from './accessLogic'
+import {
+  createAuthUser, deleteAccess, listAccessRows, setAccessActive, upsertAccess, type AccessRow,
+} from './access'
+import {
+  FARS_ACCESS_SQL, FARS_PAGES, branchLabel, defaultPages, pageLabel, roleLabel,
+  type FarsBranch, type FarsPage, type FarsRole,
+} from './accessLogic'
 import './SettingsPage.css'
 
-type Props = {
-  ownerEmail: string
-  setupRequired: boolean
-  onClose: () => void
+type Props = { ownerEmail: string; setupRequired: boolean; onClose: () => void }
+type Form = {
+  displayName: string; email: string; password: string
+  role: Exclude<FarsRole, 'owner'>; branch: FarsBranch; pages: FarsPage[]
 }
+const blankForm = (): Form => ({
+  displayName: '', email: '', password: '', role: 'cashier', branch: 'all', pages: ['offers'],
+})
 
 export default function SettingsPage({ ownerEmail, setupRequired, onClose }: Props) {
   const [rows, setRows] = useState<AccessRow[]>([])
   const [needsSetup, setNeedsSetup] = useState(setupRequired)
-  const [accountantEmail, setAccountantEmail] = useState('')
+  const [form, setForm] = useState<Form>(blankForm)
+  const [editing, setEditing] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -24,187 +33,229 @@ export default function SettingsPage({ ownerEmail, setupRequired, onClose }: Pro
       setRows(result.rows)
       setNeedsSetup(result.setupRequired)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر قراءة قائمة الصلاحيات.')
+      setError(err instanceof Error ? err.message : 'تعذر قراءة قائمة الحسابات.')
     }
   }
+  useEffect(() => { void reload() }, [])
 
-  useEffect(() => {
-    void reload()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  function setRole(role: Form['role']) {
+    setForm((f) => ({ ...f, role, pages: defaultPages(role) }))
+  }
+  function togglePage(page: FarsPage) {
+    setForm((f) => ({
+      ...f,
+      pages: f.pages.includes(page) ? f.pages.filter((p) => p !== page) : [...f.pages, page],
+    }))
+  }
+  function startEdit(row: AccessRow) {
+    if (row.role === 'owner') return
+    setEditing(row.email)
+    setForm({
+      displayName: row.displayName, email: row.email, password: '',
+      role: row.role, branch: row.branch, pages: row.pages,
+    })
+    setError(null); setNotice(null)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
-  async function handleAdd(event: FormEvent<HTMLFormElement>) {
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const email = accountantEmail.trim().toLowerCase()
+    const email = form.email.trim().toLowerCase()
     if (!email || email === ownerEmail.trim().toLowerCase()) {
-      setError('أدخل بريد المحاسب، ولا تستخدم بريد المالك.')
-      return
+      setError('أدخل بريد الموظف، ولا تستخدم بريد المالك.'); return
     }
-    setBusy(true)
-    setError(null)
-    setNotice(null)
+    if (!form.pages.length) { setError('اختر صفحة مسموحة واحدة على الأقل.'); return }
+    if (form.password && form.password.length < 6) {
+      setError('كلمة المرور 6 أحرف على الأقل، أو اتركها فارغة.'); return
+    }
+    setBusy(true); setError(null); setNotice(null)
     try {
-      await upsertAccountant(email)
-      setAccountantEmail('')
-      setNotice(
-        'تم تفعيل بريد المحاسب. يرى المحاسبة والكاش وتطبيقات التوصيل والفواتير فقط. أنشئ حسابه من Supabase ← Authentication ← Add user بنفس البريد، أو ليُنشئه بنفسه من «إنشاء حساب» في شاشة الدخول إن كان التسجيل مفعّلًا.',
-      )
+      await upsertAccess({
+        email, displayName: form.displayName, role: form.role,
+        branch: form.branch, pages: form.pages, active: true,
+      })
+      let message = editing
+        ? `تم تحديث صلاحية ${email}.`
+        : `تم حفظ صلاحية ${roleLabel(form.role)} ${email} — ${branchLabel(form.branch)}.`
+      if (form.password) message += ` ${await createAuthUser(email, form.password)}`
+      else if (!editing) {
+        message += ' أنشئ حساب دخوله من Supabase ← Authentication ← Add user بنفس البريد، أو ليُنشئه بنفسه من «إنشاء حساب» في شاشة الدخول.'
+      }
+      if (form.role === 'cashier') {
+        message += ' الكاشير يرى تحقق الأكواد فقط في صفحة العروض، ولا تنزل له بيانات المحاسبة أو كل الأكواد.'
+      }
+      setNotice(message)
+      setForm(blankForm()); setEditing('')
       await reload()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر تفعيل المحاسب.')
-    } finally {
-      setBusy(false)
-    }
+      setError(err instanceof Error ? err.message : 'تعذر حفظ الحساب.')
+    } finally { setBusy(false) }
   }
 
   async function handleToggle(row: AccessRow) {
-    setBusy(true)
-    setError(null)
-    setNotice(null)
+    setBusy(true); setError(null); setNotice(null)
     try {
       await setAccessActive(row.email, !row.active)
-      setNotice(row.active ? `تم إيقاف ${row.email}.` : `تم تفعيل ${row.email}.`)
+      setNotice(row.active ? `تم إيقاف ${row.email} وقطع وصوله للبيانات.` : `تم تفعيل ${row.email}.`)
       await reload()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر تحديث الصلاحية.')
-    } finally {
-      setBusy(false)
-    }
+      setError(err instanceof Error ? err.message : 'تعذر تحديث الحساب.')
+    } finally { setBusy(false) }
   }
-
+  async function handleDelete(row: AccessRow) {
+    if (!window.confirm(`حذف صلاحية ${row.email}؟ لن يرى أي بيانات. حساب الدخول نفسه يبقى في Supabase.`)) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      await deleteAccess(row.email)
+      setNotice(`حُذفت صلاحية ${row.email}.`)
+      if (editing === row.email) { setEditing(''); setForm(blankForm()) }
+      await reload()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر حذف الصلاحية.')
+    } finally { setBusy(false) }
+  }
   async function handleCopySql() {
     try {
       await navigator.clipboard.writeText(FARS_ACCESS_SQL)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 2500)
-    } catch {
-      setError('تعذر النسخ التلقائي. انسخ SQL يدويًا من المربع.')
-    }
+      setCopied(true); window.setTimeout(() => setCopied(false), 2500)
+    } catch { setError('تعذر النسخ التلقائي. انسخ SQL يدويًا من المربع.') }
   }
 
   return (
     <main className="settings-page" dir="rtl" lang="ar">
       <header className="settings-head">
         <div>
-          <h1>إعدادات الحساب الرئيسي</h1>
-          <p>
-            المالك: <span dir="ltr">{ownerEmail}</span> — صلاحية كاملة: المحاسبة، الكاش،
-            المخزون، الموارد البشرية، والإعدادات.
-          </p>
+          <h1>إدارة الحسابات والصلاحيات</h1>
+          <p>المالك: <span dir="ltr">{ownerEmail}</span> — صلاحية كاملة وإدارة كل الحسابات.</p>
         </div>
-        <button type="button" className="settings-close" onClick={onClose}>
-          رجوع للداشبورد
-        </button>
+        <button type="button" className="settings-close" onClick={onClose}>رجوع للداشبورد</button>
       </header>
 
-      {needsSetup ? (
+      {needsSetup && (
         <section className="settings-card" aria-label="إعداد الصلاحيات">
           <h2>خطوة إعداد واحدة في Supabase</h2>
           <p>
-            جدول الصلاحيات غير موجود بعد، لذلك تظهر لك الصلاحية الكاملة مؤقتًا حتى لا
-            تُحبس خارج الداشبورد. بعد التأكد أن تسجيل دخولك يعمل والبيانات ظاهرة مع
-            «محفوظ على الرابط»:
-          </p>
-          <ol>
-            <li>انسخ SQL التالي واستبدل «ضع-بريد-المالك-هنا» ببريد دخولك.</li>
-            <li>شغّله في Supabase ← SQL Editor ← Run.</li>
-            <li>أعد تحميل الداشبورد وسجّل الدخول، ثم ارجع هنا لتفعيل المحاسب.</li>
-          </ol>
-          <p>
-            SQL إضافي وتقييدي فقط: ينشئ جدول الصلاحيات ويقيّد الوصول، ولا يحذف
-            بياناتك السحابية ولا يغيّر بنيتها. لا تشغّله ببريد خاطئ.
+            لفصل بيانات الكاشير والمحاسب فعليًا (لا واجهة فقط)، شغّل SQL التالي مرة واحدة في
+            Supabase ← SQL Editor ← Run. يضيف الكاشير والفرع والصفحات، ويفصل البيانات حسب
+            الصفحات المسموحة، ولا يحذف أي بيانات. إن كان بريد المالك في آخر SQL مختلفًا عن
+            بريدك، استبدله قبل التشغيل.
           </p>
           <div className="settings-actions">
             <button type="button" onClick={() => void handleCopySql()}>
-              {copied ? 'تم نسخ SQL' : 'نسخ SQL الإعداد'}
+              {copied ? 'تم نسخ SQL' : 'نسخ SQL إدارة الحسابات'}
             </button>
           </div>
           <details>
             <summary>عرض SQL</summary>
-            <pre className="settings-sql" dir="ltr">
-              {FARS_ACCESS_SQL}
-            </pre>
+            <pre className="settings-sql" dir="ltr">{FARS_ACCESS_SQL}</pre>
           </details>
         </section>
-      ) : (
-        <section className="settings-card" aria-label="مستخدم المحاسب">
-          <h2>مستخدم المحاسب</h2>
-          <p>
-            المحاسب المفعّل يرى <strong>المحاسبة والكاش وتطبيقات التوصيل والفواتير فقط</strong>؛ المخزون والموارد
-            البشرية والإعدادات محجوبة عنه، ولو فتح رابطهما مباشرة تظهر له شاشة عدم
-            صلاحية دون بيانات. إيقافه هنا يقطع وصوله للبيانات السحابية أيضًا.
-          </p>
-          <form className="settings-form" onSubmit={(event) => void handleAdd(event)}>
-            <label>
-              بريد المحاسب
-              <input
-                type="email"
-                dir="ltr"
-                required
-                placeholder="accountant@example.com"
-                value={accountantEmail}
-                onChange={(event) => setAccountantEmail(event.target.value)}
-                disabled={busy}
-              />
-            </label>
-            <button type="submit" disabled={busy}>
-              {busy ? 'جارٍ الحفظ…' : 'إضافة / تفعيل المحاسب'}
-            </button>
-          </form>
-          <p className="settings-note">
-            تفعيل البريد هنا يمنح الصلاحية، وإنشاء كلمة مرور المحاسب يكون إما منك في
-            Supabase ← Authentication ← Add user بنفس البريد، أو من المحاسب نفسه عبر
-            «إنشاء حساب» في شاشة الدخول إن كان التسجيل مفعّلًا في Supabase. حساب غير
-            مفعّل هنا لا يرى أي بيانات.
-          </p>
+      )}
 
-          {rows.length > 0 && (
+      <section className="settings-card" aria-label="إنشاء حساب موظف">
+        <h2>{editing ? 'تعديل حساب موظف' : 'إنشاء كاشير / محاسب'}</h2>
+        <p>
+          الكاشير افتراضيًا: صفحة العروض فقط، تحقق واستخدام كود واحد بفرعه، دون إنشاء عروض
+          أو رؤية المحاسبة والرواتب وبقية الأكواد. المحاسب افتراضيًا: المحاسبة والكاش
+          والتوصيل والفواتير والتقارير. عدّل الصفحات والفرع كما تريد.
+        </p>
+        <form className="settings-form" onSubmit={(e) => void handleSave(e)}>
+          <label>الاسم
+            <input value={form.displayName} disabled={busy} placeholder="كاشير الوسيطاء"
+              onChange={(e) => setForm({ ...form, displayName: e.target.value })} />
+          </label>
+          <label>البريد الإلكتروني
+            <input type="email" dir="ltr" required disabled={busy || Boolean(editing)}
+              placeholder="cashier@example.com" value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          </label>
+          <label>كلمة مرور أولية (اختياري)
+            <input type="password" dir="ltr" autoComplete="new-password" disabled={busy}
+              placeholder="اتركها فارغة إن كان الحساب موجودًا" value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          </label>
+          <label>الدور
+            <select value={form.role} disabled={busy}
+              onChange={(e) => setRole(e.target.value as Form['role'])}>
+              <option value="cashier">كاشير</option>
+              <option value="accountant">محاسب</option>
+            </select>
+          </label>
+          <label>الفرع
+            <select value={form.branch} disabled={busy}
+              onChange={(e) => setForm({ ...form, branch: e.target.value as FarsBranch })}>
+              <option value="all">الكل (أي فرع)</option>
+              <option value="wasita">الوسيطاء</option>
+              <option value="beirut">بيروت (الخزامى)</option>
+            </select>
+          </label>
+          <fieldset className="settings-pages">
+            <legend>الصفحات المسموحة</legend>
+            {FARS_PAGES.map((page) => (
+              <label key={page.id} className="settings-check">
+                <input type="checkbox" disabled={busy} checked={form.pages.includes(page.id)}
+                  onChange={() => togglePage(page.id)} />
+                {page.label}
+              </label>
+            ))}
+          </fieldset>
+          <div className="settings-actions">
+            <button type="submit" disabled={busy}>
+              {busy ? 'جارٍ الحفظ…' : editing ? 'حفظ التعديل' : 'إنشاء الحساب وحفظ الصلاحية'}
+            </button>
+            {editing && (
+              <button type="button" disabled={busy}
+                onClick={() => { setEditing(''); setForm(blankForm()) }}>إلغاء التعديل</button>
+            )}
+          </div>
+        </form>
+        <p className="settings-note">
+          كلمة المرور لا تُحفظ في الداشبورد. الفرع يُلزم الكاشير عند استخدام الأكواد؛
+          صفحات البيانات الأخرى تعرض الفرعين لمن منحته إياها. منح «التقارير» يتيح بيانات
+          المحاسبة والفواتير التي تُبنى منها. الإيقاف يقطع الوصول للبيانات السحابية.
+        </p>
+      </section>
+
+      <section className="settings-card" aria-label="الحسابات">
+        <h2>الحسابات</h2>
+        {!rows.length ? <p>لا حسابات ظاهرة بعد.</p> : (
+          <div className="settings-table-wrap">
             <table className="settings-table">
-              <thead>
-                <tr>
-                  <th>البريد</th>
-                  <th>الدور</th>
-                  <th>الحالة</th>
-                  <th>إجراء</th>
-                </tr>
-              </thead>
+              <thead><tr>
+                <th>الاسم / البريد</th><th>الدور</th><th>الفرع</th>
+                <th>الصفحات</th><th>الحالة</th><th>إجراء</th>
+              </tr></thead>
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.email}>
-                    <td dir="ltr">{row.email}</td>
-                    <td>{row.role === 'owner' ? 'المالك' : 'محاسب'}</td>
+                    <td>{row.displayName && <strong>{row.displayName}<br /></strong>}
+                      <span dir="ltr">{row.email}</span></td>
+                    <td>{roleLabel(row.role)}</td>
+                    <td>{branchLabel(row.branch)}</td>
+                    <td>{row.role === 'owner' ? 'كل الصفحات'
+                      : row.pages.map(pageLabel).join('، ')}</td>
                     <td>{row.active ? 'مفعّل' : 'موقوف'}</td>
                     <td>
-                      {row.role === 'accountant' ? (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleToggle(row)}
-                        >
-                          {row.active ? 'إيقاف' : 'تفعيل'}
-                        </button>
-                      ) : (
-                        '—'
+                      {row.role === 'owner' ? '—' : (
+                        <div className="settings-row-actions">
+                          <button type="button" disabled={busy} onClick={() => startEdit(row)}>تعديل</button>
+                          <button type="button" disabled={busy} onClick={() => void handleToggle(row)}>
+                            {row.active ? 'إيقاف' : 'تفعيل'}
+                          </button>
+                          <button type="button" disabled={busy} onClick={() => void handleDelete(row)}>حذف</button>
+                        </div>
                       )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
-        </section>
-      )}
+          </div>
+        )}
+      </section>
 
-      {notice && (
-        <p className="settings-notice" role="status">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p className="settings-error" role="alert">
-          {error}
-        </p>
-      )}
+      {notice && <p className="settings-notice" role="status">{notice}</p>}
+      {error && <p className="settings-error" role="alert">{error}</p>}
     </main>
   )
 }

@@ -25,6 +25,20 @@ export function getSupabase(): SupabaseClient | null {
   return client
 }
 
+/** عميل معزول لإنشاء حساب موظف دون المساس بجلسة المالك. */
+export function createIsolatedSupabase(): SupabaseClient | null {
+  const { url, anonKey } = getCloudConfig()
+  if (!url || !anonKey) return null
+  return createClient(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      storageKey: 'fars-owner-create-user',
+    },
+  })
+}
+
 export function resetSupabaseClient(): void {
   client = null
   clientKey = ''

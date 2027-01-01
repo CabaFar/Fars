@@ -6,6 +6,8 @@ import {loadStore,saveStore} from './storage'
 import {branchLabel,makeCode,newId,type BenefitType,type BranchId,type Offer,type OfferBranch,type MenuItem,type OfferCode,type OffersStore} from './types'
 import {MENU,menuCategoriesOf} from './menu'
 import {BASEET_LOGO} from './logo'
+import {cloudAccess} from '../cloudSync'
+import CashierApp from './CashierApp'
 
 const today=()=>new Date().toISOString().slice(0,10)
 const fmtDate=(iso:string)=>iso?new Date(iso).toLocaleString('ar-SA',{dateStyle:'medium',timeStyle:'short'}):'—'
@@ -38,6 +40,7 @@ async function codePng(code:OfferCode,offer?:Offer){
 }
 
 export default function App(){
+ if(cloudAccess()?.role==='cashier')return <CashierApp/>
  const [store,setStore]=useState<OffersStore>(()=>loadStore())
  const [form,setForm]=useState({title:'',description:'',advertiser:'',campaign:'',branch:'all' as OfferBranch,expires:'',count:20,itemId:'',benefitType:'free' as BenefitType,discountValue:20,discountUnit:'percent' as 'percent'|'sar'})
  const [selected,setSelected]=useState('')

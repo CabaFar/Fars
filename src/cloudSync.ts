@@ -6,12 +6,14 @@ import {
   type FullBackup,
 } from './backup'
 import {
+  ALL_STORE_KEYS,
   FARS_ACCESS_SQL,
   allowedStoreKeys,
   mergeAccountantStores,
+  type FarsAccess,
   type FarsRole,
 } from './accessLogic'
-import { getBrandId } from './brand'
+import { getBrandId, storageKey } from './brand'
 import { CLOUD_DIRTY_AT_KEY, CLOUD_DIRTY_KEY, LOCAL_CHANGE_EVENT } from './notifyChange'
 
 export const CLOUD_ROW_ID = 'fars'
@@ -23,6 +25,7 @@ export const FARS_DASHBOARD_SQL = FARS_ACCESS_SQL
 
 const PUSH_DELAY_MS = 800
 const CLOUD_BASE_KEY = 'shawarma-cloud-base-updated-at'
+const CLOUD_BASES_KEY = 'shawarma-cloud-base-stores-v1'
 
 type FileConfig = { url?: string; anonKey?: string }
 
@@ -38,7 +41,7 @@ export type CloudStatus = {
 let fileConfig: FileConfig = {}
 let accessToken: string | null = null
 let authorized = false
-let currentRole: FarsRole | null = null
+let currentAccess: FarsAccess | null = null
 let ready = false
 let syncing = false
 let lastError: string | null = null
@@ -115,7 +118,7 @@ export function saveCloudConfig(url: string, anonKey: string): void {
   localStorage.setItem(CLOUD_ANON_KEY, anonKey.trim())
   accessToken = null
   authorized = false
-  currentRole = null
+  currentAccess = null
   ready = false
   lastError = null
   emitStatus()
@@ -134,21 +137,29 @@ export function cloudAuthorized(): boolean {
   return authorized
 }
 
-/** دور المستخدم المسجل: يحدد نطاق الاستعادة والدفع (المحاسب لا يلمس المخزون/الموارد). */
-export function setCloudRole(role: FarsRole | null): void {
-  currentRole = role
+export function setCloudAccess(access: FarsAccess | null): void {
+  currentAccess = access
+  if (access && access.role !== 'owner') {
+    const allowed = new Set(allowedStoreKeys(access))
+    try {
+      for (const key of ALL_STORE_KEYS) {
+        if (!allowed.has(key)) localStorage.removeItem(storageKey(key))
+      }
+    } catch { /* ignore */ }
+  }
 }
-
-export function cloudRole(): FarsRole | null {
-  return currentRole
-}
+export function cloudAccess(): FarsAccess | null { return currentAccess }
+export function cloudRole(): FarsRole | null { return currentAccess?.role ?? null }
 
 function restoreForRole(payload: FullBackup): void {
-  if (currentRole === 'accountant') {
-    restoreBackupStores(payload, allowedStoreKeys('accountant'))
+  if (currentAccess && currentAccess.role !== 'owner') {
+    restoreBackupStores(payload, allowedStoreKeys(currentAccess))
   } else {
     restoreBackup(payload)
   }
+}
+function allowedKeys(): string[] {
+  return currentAccess ? allowedStoreKeys(currentAccess) : []
 }
 
 function isDirty(): boolean {
@@ -176,6 +187,12 @@ function setBaseUpdatedAt(value: string): void {
   }
 }
 
+function baseMap(): Record<string, string> {
+  try { return JSON.parse(readLocal(CLOUD_BASES_KEY) || '{}') as Record<string, string> } catch { return {} }
+}
+function setBaseMap(map: Record<string, string>): void {
+  try { localStorage.setItem(CLOUD_BASES_KEY, JSON.stringify(map)) } catch { /* ignore */ }
+}
 function sameInstant(a: string, b: string): boolean {
   const ta = Date.parse(a)
   const tb = Date.parse(b)
@@ -231,7 +248,7 @@ export async function loadCloudFileConfig(): Promise<void> {
   }
 }
 
-async function fetchCloudRow(): Promise<{ payload: FullBackup; updatedAt: string } | null> {
+async function fetchLegacyRow(): Promise<{ payload: FullBackup; updatedAt: string } | null> {
   const { url, anonKey } = getCloudConfig()
   const res = await fetch(
     restUrl(url, `${CLOUD_TABLE}?id=eq.${encodeURIComponent(CLOUD_ROW_ID)}&select=payload,updated_at`),
@@ -245,12 +262,132 @@ async function fetchCloudRow(): Promise<{ payload: FullBackup; updatedAt: string
   return { payload: row.payload, updatedAt: row.updated_at ?? '' }
 }
 
+type SplitRow = { store_key: string; payload: unknown; updated_at: string }
+async function fetchSplitRows(): Promise<SplitRow[] | null> {
+  const keys = allowedKeys()
+  if (!keys.length) return []
+  const { url, anonKey } = getCloudConfig()
+  const list = keys.map((k) => `"${k}"`).join(',')
+  const res = await fetch(
+    restUrl(url, `fars_stores?store_key=in.(${encodeURIComponent(list)})&select=store_key,payload,updated_at`),
+    { headers: restHeaders(anonKey) },
+  )
+  const text = await res.text()
+  if (!res.ok) {
+    if (res.status === 404 || text.includes('schema cache') || text.includes('does not exist')) {
+      return null
+    }
+    throw new Error(explainError(res.status, text))
+  }
+  return JSON.parse(text) as SplitRow[]
+}
+function splitPayload(rows: SplitRow[]): { payload: FullBackup; updatedAt: string } {
+  const stores: Record<string, unknown> = {}
+  const bases = baseMap()
+  let updatedAt = ''
+  for (const row of rows) {
+    stores[row.store_key] = row.payload ?? null
+    bases[row.store_key] = row.updated_at
+    if (row.updated_at > updatedAt) updatedAt = row.updated_at
+  }
+  setBaseMap(bases)
+  return {
+    payload: { kind: FULL_BACKUP_KIND, version: 1, brand: 'fars', exportedAt: updatedAt, stores },
+    updatedAt,
+  }
+}
+async function fetchCloudRow(): Promise<{ payload: FullBackup; updatedAt: string } | null> {
+  if (!allowedKeys().length) return null
+  const rows = await fetchSplitRows()
+  if (rows && rows.length) return splitPayload(rows)
+  if (currentAccess?.role === 'cashier') {
+    if (rows === null) throw new Error('شغّل SQL إدارة الحسابات في Supabase أولًا لتفعيل حساب الكاشير.')
+    return null
+  }
+  // قبل SQL الفصل، أو قبل ترحيل الصفوف: الصف الموحّد للمالك/المحاسب فقط
+  return fetchLegacyRow()
+}
+async function pushSplitRows(payload: FullBackup, remoteRows: SplitRow[]): Promise<string> {
+  const { url, anonKey } = getCloudConfig()
+  const keys = allowedKeys()
+  const bases = baseMap()
+  const dirtyAt = readLocal(CLOUD_DIRTY_AT_KEY)
+  const size = (v: unknown) => JSON.stringify(v ?? null).length
+  for (const row of remoteRows) {
+    const local = payload.stores[row.store_key]
+    if (size(row.payload) > 2000 && size(local) < size(row.payload) / 4) {
+      restoreForRole(splitPayload(remoteRows).payload)
+      clearDirty()
+      throw new Error('أُلغي حفظ نسخة فارغة أو ناقصة وحُمّلت النسخة السحابية.')
+    }
+    const base = bases[row.store_key]
+    const stale = base ? !sameInstant(base, row.updated_at)
+      : Boolean(dirtyAt) && Date.parse(row.updated_at) > Date.parse(dirtyAt)
+    if (stale) {
+      restoreForRole(splitPayload(remoteRows).payload)
+      clearDirty()
+      throw new Error('وُجدت نسخة أحدث على الرابط، فأُلغي الحفظ القديم وحُمّلت النسخة الأحدث. أعد إدخال تعديلك الأخير إن لزم.')
+    }
+  }
+  const pushedAt = new Date().toISOString()
+  const body = keys.map((key) => ({
+    store_key: key, payload: payload.stores[key] ?? null, updated_at: pushedAt,
+  }))
+  const res = await fetch(restUrl(url, 'fars_stores?on_conflict=store_key'), {
+    method: 'POST', headers: restHeaders(anonKey), body: JSON.stringify(body),
+  })
+  const text = await res.text()
+  if (!res.ok) throw new Error(explainError(res.status, text))
+  const next = baseMap()
+  for (const key of keys) next[key] = pushedAt
+  setBaseMap(next)
+  return pushedAt
+}
+
 export async function flushCloudPush(): Promise<void> {
   if (!cloudEnabled() || !cloudConfigured() || !authorized) return
   const { url, anonKey } = getCloudConfig()
   let payload = collectBackup()
+  if (!allowedKeys().length) { clearDirty(); ready = true; return }
   syncing = true
   try {
+    const splitRows = await fetchSplitRows()
+    if (splitRows && (splitRows.length || currentAccess?.role !== 'owner')) {
+      if (!splitRows.length && currentAccess?.role === 'accountant') {
+        throw new Error('بيانات الصفحات المسموحة غير مرحّلة بعد. اطلب من المالك تشغيل SQL إدارة الحسابات.')
+      }
+      const pushedAt = await pushSplitRows(payload, splitRows)
+      if (currentAccess?.role === 'owner') {
+        // إبقاء الصف الموحّد محدثًا كنسخة توافق للمالك فقط
+        await fetch(restUrl(url, `${CLOUD_TABLE}?on_conflict=id`), {
+          method: 'POST', headers: restHeaders(anonKey),
+          body: JSON.stringify({ id: CLOUD_ROW_ID, payload, updated_at: pushedAt }),
+        }).catch(() => undefined)
+        setBaseUpdatedAt(pushedAt)
+      }
+      clearDirty(); lastError = null; lastSyncedAt = pushedAt
+      syncing = false; ready = true; emitStatus(); return
+    }
+    if (splitRows === null && currentAccess?.role === 'cashier') {
+      throw new Error('شغّل SQL إدارة الحسابات في Supabase أولًا لتفعيل حساب الكاشير.')
+    }
+    if (splitRows && !splitRows.length && currentAccess?.role === 'owner') {
+      // أول دفع بعد SQL: تهيئة الصفوف المفصولة من نسخة المالك المحلية
+      const legacy = await fetchLegacyRow()
+      const size = (v: unknown) => JSON.stringify(v ?? null).length
+      if (legacy && size(legacy.payload.stores) > 2000 &&
+          size(payload.stores) < size(legacy.payload.stores) / 4) {
+        restoreForRole(legacy.payload); clearDirty(); setBaseUpdatedAt(legacy.updatedAt)
+        throw new Error('أُلغي حفظ نسخة فارغة وحُمّلت النسخة السحابية الكاملة.')
+      }
+      const pushedAt = await pushSplitRows(payload, [])
+      await fetch(restUrl(url, `${CLOUD_TABLE}?on_conflict=id`), {
+        method: 'POST', headers: restHeaders(anonKey),
+        body: JSON.stringify({ id: CLOUD_ROW_ID, payload, updated_at: pushedAt }),
+      }).catch(() => undefined)
+      setBaseUpdatedAt(pushedAt); clearDirty(); lastError = null; lastSyncedAt = pushedAt
+      syncing = false; ready = true; emitStatus(); return
+    }
     // حماية من الكتابة القديمة: إن تغيرت النسخة السحابية منذ آخر
     // قراءة/حفظ لهذا الجهاز، أو كانت أحدث من تعديل محلي قديم لم
     // يُحفظ، يُلغى الدفع وتُحمّل النسخة الأحدث بدل الكتابة فوقها.
@@ -283,7 +420,7 @@ export async function flushCloudPush(): Promise<void> {
         )
       }
     }
-    if (currentRole === 'accountant') {
+    if (currentAccess?.role === 'accountant') {
       if (!remote) {
         throw new Error('لا توجد نسخة سحابية للدمج معها. أُلغي الحفظ حمايةً للبيانات.')
       }
@@ -362,6 +499,7 @@ export async function restoreFromCloud(): Promise<void> {
 }
 
 async function hydrateFromCloud(): Promise<void> {
+  if (!allowedKeys().length && authorized) { ready = true; emitStatus(); return }
   if (!cloudEnabled() || !cloudConfigured() || !authorized) {
     ready = true
     return
