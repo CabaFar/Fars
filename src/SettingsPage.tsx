@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   createAuthUser, deleteAccess, listAccessRows, setAccessActive, upsertAccess, type AccessRow,
 } from './access'
@@ -26,6 +26,8 @@ export default function SettingsPage({ ownerEmail, setupRequired, onClose }: Pro
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const feedbackRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (error || notice) feedbackRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }, [error, notice])
 
   async function reload() {
     try {
@@ -65,8 +67,11 @@ export default function SettingsPage({ ownerEmail, setupRequired, onClose }: Pro
       setError('أدخل بريد الموظف، ولا تستخدم بريد المالك.'); return
     }
     if (!form.pages.length) { setError('اختر صفحة مسموحة واحدة على الأقل.'); return }
+    if (!editing && form.password.length < 6) {
+      setError('لإنشاء حساب جديد أدخل كلمة مرور 6 أحرف على الأقل. بدونها تُحفظ الصلاحية فقط ولا يُنشأ حساب دخول.'); return
+    }
     if (form.password && form.password.length < 6) {
-      setError('كلمة المرور 6 أحرف على الأقل، أو اتركها فارغة.'); return
+      setError('كلمة المرور 6 أحرف على الأقل.'); return
     }
     setBusy(true); setError(null); setNotice(null)
     try {
@@ -169,9 +174,9 @@ export default function SettingsPage({ ownerEmail, setupRequired, onClose }: Pro
               placeholder="cashier@example.com" value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </label>
-          <label>كلمة مرور أولية (اختياري)
+          <label>كلمة مرور أولية (مطلوبة لحساب جديد)
             <input type="password" dir="ltr" autoComplete="new-password" disabled={busy}
-              placeholder="اتركها فارغة إن كان الحساب موجودًا" value={form.password}
+              placeholder="6 أحرف على الأقل" value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </label>
           <label>الدور
@@ -208,6 +213,8 @@ export default function SettingsPage({ ownerEmail, setupRequired, onClose }: Pro
                 onClick={() => { setEditing(''); setForm(blankForm()) }}>إلغاء التعديل</button>
             )}
           </div>
+          {notice && <p ref={feedbackRef} className="settings-notice" role="status">{notice}</p>}
+          {error && <p ref={feedbackRef} className="settings-error" role="alert">{error}</p>}
         </form>
         <p className="settings-note">
           كلمة المرور لا تُحفظ في الداشبورد. الفرع يُلزم الكاشير عند استخدام الأكواد؛
@@ -254,8 +261,6 @@ export default function SettingsPage({ ownerEmail, setupRequired, onClose }: Pro
         )}
       </section>
 
-      {notice && <p className="settings-notice" role="status">{notice}</p>}
-      {error && <p className="settings-error" role="alert">{error}</p>}
     </main>
   )
 }

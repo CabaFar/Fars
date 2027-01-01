@@ -160,5 +160,5 @@ export async function createAuthUser(email: string, password: string): Promise<s
     await isolated.auth.signOut().catch(() => undefined)
     return 'تم إنشاء حساب الدخول وحفظ الصلاحية. سلّم الموظف البريد وكلمة المرور.'
   }
-  return 'تم إنشاء الحساب وحفظ الصلاحية. إن طُلب تأكيد البريد، أكّده من رسالة التأكيد أو من Supabase ← Authentication.'
+  return 'أُنشئ الحساب وحُفظت الصلاحية، لكنه يحتاج تأكيد البريد قبل أول دخول: افتح رسالة التأكيد في بريد الموظف واضغط رابطها، ثم سجّل الدخول بنفس البريد وكلمة المرور.'
 }
