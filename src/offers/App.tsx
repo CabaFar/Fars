@@ -5,16 +5,36 @@ import {BackupBar} from '../BackupBar'
 import {loadStore,saveStore} from './storage'
 import {branchLabel,makeCode,newId,type BenefitType,type BranchId,type Offer,type OfferBranch,type MenuItem,type OfferCode,type OffersStore} from './types'
 import {MENU,menuCategoriesOf} from './menu'
+import {BASEET_LOGO} from './logo'
 
 const today=()=>new Date().toISOString().slice(0,10)
 const fmtDate=(iso:string)=>iso?new Date(iso).toLocaleString('ar-SA',{dateStyle:'medium',timeStyle:'short'}):'—'
 function extractCode(text:string){try{const u=new URL(text);return (u.searchParams.get('code')||text).trim().toUpperCase()}catch{return text.trim().toUpperCase()}}
 
 const benefitLabel=(o:Offer)=>o.benefitType==='free'&&o.itemName?`${o.itemName} مجانًا`:o.benefitType==='discount'?`خصم ${o.discountValue||0}${o.discountUnit==='sar'?' ريال':'%'}${o.itemName?` على ${o.itemName}`:''}`:o.title
+const codeUrl=(code:string)=>`${location.origin}${import.meta.env.BASE_URL}offers.html?code=${encodeURIComponent(code)}`
 function QrImg({code}:{code:string}){
  const [src,setSrc]=useState('')
- useEffect(()=>{const url=`${location.origin}${import.meta.env.BASE_URL}offers.html?code=${encodeURIComponent(code)}`;QRCode.toDataURL(url,{width:320,margin:2}).then(setSrc).catch(()=>{})},[code])
+ useEffect(()=>{QRCode.toDataURL(codeUrl(code),{width:320,margin:2}).then(setSrc).catch(()=>{})},[code])
  return src?<img className="o-qr" src={src} alt={code}/>:<div className="o-qr"/>
+}
+const loadImage=(src:string)=>new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src=src})
+async function codePng(code:OfferCode,offer?:Offer){
+ const [logo,qr]=await Promise.all([loadImage(BASEET_LOGO),QRCode.toDataURL(codeUrl(code.code),{width:720,margin:2}).then(loadImage)])
+ const canvas=document.createElement('canvas');canvas.width=1080;canvas.height=1350
+ const ctx=canvas.getContext('2d');if(!ctx)throw new Error('canvas')
+ ctx.fillStyle='#ffffff';ctx.fillRect(0,0,1080,1350)
+ ctx.fillStyle='#a80000';ctx.fillRect(0,0,1080,30);ctx.fillRect(0,1320,1080,30)
+ ctx.strokeStyle='#a80000';ctx.lineWidth=6;ctx.strokeRect(36,52,1008,1246)
+ const logoW=620,logoH=logoW*logo.naturalHeight/logo.naturalWidth
+ ctx.drawImage(logo,(1080-logoW)/2,72,logoW,logoH)
+ ctx.textAlign='center';ctx.fillStyle='#a80000';ctx.font='700 76px Arial, sans-serif';ctx.fillText('عرض خاص',540,472)
+ ctx.fillStyle='#333333';ctx.font='400 42px Arial, sans-serif';ctx.fillText('قدّم هذا الكود للكاشير للاستفادة من العرض',540,540)
+ ctx.drawImage(qr,260,578,560,560)
+ ctx.fillStyle='#111111';ctx.font='700 54px monospace';ctx.fillText(code.code,540,1204)
+ ctx.fillStyle='#555555';ctx.font='400 38px Arial, sans-serif'
+ ctx.fillText(`${offer?branchLabel(offer.branch):'الكل — أي فرع'}${offer?.expires?` · ينتهي ${offer.expires}`:''}`,540,1270)
+ return new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('png')),'image/png'))
 }
 
 export default function App(){
@@ -26,6 +46,7 @@ export default function App(){
  const [viaLink,setViaLink]=useState(()=>!!new URLSearchParams(location.search).get('code'))
  const [msg,setMsg]=useState('')
  const [scanning,setScanning]=useState(false)
+ const [exporting,setExporting]=useState('')
  const [itemForm,setItemForm]=useState({id:'',name:'',price:'',category:'الشاورما'})
  const menu=store.menu??MENU
  const menuCategories=menuCategoriesOf(menu)
@@ -81,6 +102,16 @@ export default function App(){
   const rows=[['العرض','الصنف','سعر الصنف','نوع الاستفادة','المعلن','الحملة','الفرع المسموح','الكود','الحالة','فرع الاستخدام','وقت الاستخدام']]
   for(const c of store.codes){const o=offerById.get(c.offerId);rows.push([o?.title||'',o?.itemName||'',o?.itemPrice||'',o?benefitLabel(o):'',o?.advertiser||'',o?.campaign||'',o?branchLabel(o.branch):'',c.code,c.usedAt?'مستخدم':'متاح',c.usedBranch?branchLabel(c.usedBranch):'',c.usedAt])}
   const blob=new Blob(['\ufeff'+rows.map(r=>r.map(x=>`"${String(x).replaceAll('"','""')}"`).join(',')).join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='offers-codes.csv';a.click();URL.revokeObjectURL(a.href)
+ }
+ async function exportCodeImage(c:OfferCode,share:boolean){
+  setExporting(c.id)
+  try{
+   const blob=await codePng(c,offerById.get(c.offerId))
+   const file=new File([blob],`baseet-${c.code}.png`,{type:'image/png'})
+   if(share&&navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:'عرض خاص — شاورما بسيط',text:'قدّم هذا الكود للكاشير للاستفادة من العرض'});setMsg('تمت مشاركة صورة الكود')}
+   else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);setMsg(share?'المشاركة غير متاحة هنا — نُزّلت صورة الكود':'نُزّلت صورة الكود PNG')}
+  }catch(e){if(!(e instanceof DOMException&&e.name==='AbortError'))setMsg('تعذر إنشاء صورة الكود')}
+  finally{setExporting('')}
  }
  const shownCodes=store.codes.filter(c=>!selected||c.offerId===selected).slice(0,200)
 
@@ -174,7 +205,11 @@ export default function App(){
    <div className="o-grid">{shownCodes.map(c=>{const o=offerById.get(c.offerId);return <article className={`o-code ${c.usedAt?'used':''}`} key={c.id}>
     <QrImg code={c.code}/><strong dir="ltr">{c.code}</strong><span>عرض خاص — شاورما بسيط</span><small>قدّم الكود للكاشير للاستفادة من العرض</small><small>{o?branchLabel(o.branch):''}{o?.expires?` · ينتهي ${o.expires}`:''}</small>
     <small>{c.usedAt?`مستخدم ${fmtDate(c.usedAt)} · ${branchLabel(c.usedBranch||'all')}`:'متاح'}</small>
-    <button type="button" onClick={()=>{navigator.clipboard?.writeText(c.code);setMsg('نُسخ الكود')}}>نسخ</button>
+    <div className="q-actions">
+     <button type="button" disabled={exporting===c.id} onClick={()=>exportCodeImage(c,false)}>{exporting===c.id?'جارٍ الإنشاء…':'تنزيل صورة PNG'}</button>
+     <button type="button" disabled={exporting===c.id} onClick={()=>exportCodeImage(c,true)}>مشاركة الصورة</button>
+     <button type="button" onClick={()=>{navigator.clipboard?.writeText(c.code);setMsg('نُسخ الكود')}}>نسخ</button>
+    </div>
    </article>})}</div>
    {store.codes.length>shownCodes.length&&<p>تُعرض أول 200 — اختر عرضًا أو صدّر CSV للكل.</p>}
   </section>
