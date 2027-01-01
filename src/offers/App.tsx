@@ -28,10 +28,10 @@ async function codePng(code:OfferCode,offer?:Offer){
  ctx.strokeStyle='#a80000';ctx.lineWidth=6;ctx.strokeRect(36,52,1008,1246)
  const logoW=620,logoH=logoW*logo.naturalHeight/logo.naturalWidth
  ctx.drawImage(logo,(1080-logoW)/2,72,logoW,logoH)
- ctx.textAlign='center';ctx.fillStyle='#a80000';ctx.font='700 76px Arial, sans-serif';ctx.fillText('عرض خاص',540,472)
- ctx.fillStyle='#333333';ctx.font='400 42px Arial, sans-serif';ctx.fillText('قدّم هذا الكود للكاشير للاستفادة من العرض',540,540)
- ctx.drawImage(qr,260,578,560,560)
- ctx.fillStyle='#111111';ctx.font='700 54px monospace';ctx.fillText(code.code,540,1204)
+ ctx.textAlign='center';ctx.fillStyle='#a80000';ctx.font='700 76px Arial, sans-serif';ctx.fillText('عرض خاص',540,505)
+ ctx.fillStyle='#333333';ctx.font='400 42px Arial, sans-serif';ctx.fillText('قدّم هذا الكود للكاشير للاستفادة من العرض',540,565)
+ ctx.drawImage(qr,260,590,560,560)
+ ctx.fillStyle='#111111';ctx.font='700 54px monospace';ctx.fillText(code.code,540,1218)
  ctx.fillStyle='#555555';ctx.font='400 38px Arial, sans-serif'
  ctx.fillText(`${offer?branchLabel(offer.branch):'الكل — أي فرع'}${offer?.expires?` · ينتهي ${offer.expires}`:''}`,540,1270)
  return new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('png')),'image/png'))
