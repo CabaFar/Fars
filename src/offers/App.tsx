@@ -14,15 +14,14 @@ const fmtDate=(iso:string)=>iso?new Date(iso).toLocaleString('ar-SA',{dateStyle:
 function extractCode(text:string){try{const u=new URL(text);return (u.searchParams.get('code')||text).trim().toUpperCase()}catch{return text.trim().toUpperCase()}}
 
 const benefitLabel=(o:Offer)=>o.benefitType==='free'&&o.itemName?`${o.itemName} مجانًا`:o.benefitType==='discount'?`خصم ${o.discountValue||0}${o.discountUnit==='sar'?' ريال':'%'}${o.itemName?` على ${o.itemName}`:''}`:o.title
-const codeUrl=(code:string)=>`${location.origin}${import.meta.env.BASE_URL}offers.html?code=${encodeURIComponent(code)}`
 function QrImg({code}:{code:string}){
  const [src,setSrc]=useState('')
- useEffect(()=>{QRCode.toDataURL(codeUrl(code),{width:320,margin:2}).then(setSrc).catch(()=>{})},[code])
+ useEffect(()=>{QRCode.toDataURL(code,{width:320,margin:2}).then(setSrc).catch(()=>{})},[code])
  return src?<img className="o-qr" src={src} alt={code}/>:<div className="o-qr"/>
 }
 const loadImage=(src:string)=>new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src=src})
 async function codePng(code:OfferCode,offer?:Offer){
- const [logo,qr]=await Promise.all([loadImage(BASEET_LOGO),QRCode.toDataURL(codeUrl(code.code),{width:720,margin:2}).then(loadImage)])
+ const [logo,qr]=await Promise.all([loadImage(BASEET_LOGO),QRCode.toDataURL(code.code,{width:720,margin:2}).then(loadImage)])
  const canvas=document.createElement('canvas');canvas.width=1080;canvas.height=1350
  const ctx=canvas.getContext('2d');if(!ctx)throw new Error('canvas')
  ctx.fillStyle='#ffffff';ctx.fillRect(0,0,1080,1350)
