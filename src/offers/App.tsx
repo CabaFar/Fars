@@ -3,12 +3,14 @@ import QRCode from 'qrcode'
 import {Html5Qrcode} from 'html5-qrcode'
 import {BackupBar} from '../BackupBar'
 import {loadStore,saveStore} from './storage'
-import {branchLabel,makeCode,newId,type BranchId,type Offer,type OfferBranch,type OfferCode,type OffersStore} from './types'
+import {branchLabel,makeCode,newId,type BenefitType,type BranchId,type Offer,type OfferBranch,type OfferCode,type OffersStore} from './types'
+import {MENU,menuCategories} from './menu'
 
 const today=()=>new Date().toISOString().slice(0,10)
 const fmtDate=(iso:string)=>iso?new Date(iso).toLocaleString('ar-SA',{dateStyle:'medium',timeStyle:'short'}):'—'
 function extractCode(text:string){try{const u=new URL(text);return (u.searchParams.get('code')||text).trim().toUpperCase()}catch{return text.trim().toUpperCase()}}
 
+const benefitLabel=(o:Offer)=>o.benefitType==='free'&&o.itemName?`${o.itemName} مجانًا`:o.benefitType==='discount'?`خصم ${o.discountValue||0}${o.discountUnit==='sar'?' ريال':'%'}${o.itemName?` على ${o.itemName}`:''}`:o.title
 function QrImg({code}:{code:string}){
  const [src,setSrc]=useState('')
  useEffect(()=>{const url=`${location.origin}${import.meta.env.BASE_URL}offers.html?code=${encodeURIComponent(code)}`;QRCode.toDataURL(url,{width:320,margin:2}).then(setSrc).catch(()=>{})},[code])
@@ -17,7 +19,7 @@ function QrImg({code}:{code:string}){
 
 export default function App(){
  const [store,setStore]=useState<OffersStore>(()=>loadStore())
- const [form,setForm]=useState({title:'',description:'',advertiser:'',campaign:'',branch:'all' as OfferBranch,expires:'',count:20})
+ const [form,setForm]=useState({title:'',description:'',advertiser:'',campaign:'',branch:'all' as OfferBranch,expires:'',count:20,itemId:'',benefitType:'free' as BenefitType,discountValue:20,discountUnit:'percent' as 'percent'|'sar'})
  const [selected,setSelected]=useState('')
  const [branch,setBranch]=useState<BranchId>('wasita')
  const [input,setInput]=useState(()=>extractCode(new URLSearchParams(location.search).get('code')||''))
@@ -33,9 +35,12 @@ export default function App(){
  const usedCodes=store.codes.filter(c=>c.usedAt).sort((a,b)=>b.usedAt.localeCompare(a.usedAt))
 
  function create(){
-  if(!form.title.trim()){setMsg('اكتب اسم العرض');return}
+  const item=MENU.find(x=>x.id===form.itemId)
+  if(!form.title.trim()&&!item){setMsg('اختر صنفًا من المنيو أو اكتب اسم العرض');return}
+  if(form.benefitType!=='general'&&!item){setMsg('اختر الصنف للكود المجاني/الخصم');return}
   const count=Math.min(500,Math.max(1,Number(form.count)||1))
-  const offer:Offer={id:newId(),title:form.title.trim(),description:form.description.trim(),advertiser:form.advertiser.trim(),campaign:form.campaign.trim(),branch:form.branch,expires:form.expires,active:true,createdAt:new Date().toISOString()}
+  const autoTitle=form.benefitType==='free'&&item?`${item.name} مجانًا`:form.benefitType==='discount'&&item?`خصم ${form.discountValue}${form.discountUnit==='sar'?' ريال':'%'} على ${item.name}`:item?.name||''
+  const offer:Offer={id:newId(),title:form.title.trim()||autoTitle,description:form.description.trim(),advertiser:form.advertiser.trim(),campaign:form.campaign.trim(),branch:form.branch,expires:form.expires,active:true,createdAt:new Date().toISOString(),itemId:item?.id||'',itemName:item?.name||'',itemPrice:item?.price||'',benefitType:form.benefitType,discountValue:Number(form.discountValue)||0,discountUnit:form.discountUnit}
   const existing=new Set(store.codes.map(c=>c.code));const codes:OfferCode[]=[]
   for(let i=0;i<count;i++){const code=makeCode(existing);existing.add(code);codes.push({id:newId('code'),offerId:offer.id,code,usedAt:'',usedBranch:''})}
   update({version:1,offers:[offer,...store.offers],codes:[...codes,...store.codes]});setSelected(offer.id);setMsg(`تم إنشاء ${count} كود`);setForm({...form,title:'',description:''})
@@ -55,8 +60,8 @@ export default function App(){
   try{const s=new Html5Qrcode('o-reader');scanner.current=s;setScanning(true);await s.start({facingMode:'environment'},{fps:10,qrbox:240},async text=>{setInput(extractCode(text));await s.stop().catch(()=>{});setScanning(false)},()=>{})}catch{setScanning(false);setMsg('تعذر فتح الكاميرا — أدخل الرقم يدويًا')}
  }
  function exportCsv(){
-  const rows=[['العرض','المعلن','الحملة','الكود','الحالة','فرع الاستخدام','وقت الاستخدام']]
-  for(const c of store.codes){const o=offerById.get(c.offerId);rows.push([o?.title||'',o?.advertiser||'',o?.campaign||'',c.code,c.usedAt?'مستخدم':'متاح',c.usedBranch?branchLabel(c.usedBranch):'',c.usedAt])}
+  const rows=[['العرض','الصنف','سعر الصنف','نوع الاستفادة','المعلن','الحملة','الفرع المسموح','الكود','الحالة','فرع الاستخدام','وقت الاستخدام']]
+  for(const c of store.codes){const o=offerById.get(c.offerId);rows.push([o?.title||'',o?.itemName||'',o?.itemPrice||'',o?benefitLabel(o):'',o?.advertiser||'',o?.campaign||'',o?branchLabel(o.branch):'',c.code,c.usedAt?'مستخدم':'متاح',c.usedBranch?branchLabel(c.usedBranch):'',c.usedAt])}
   const blob=new Blob(['\ufeff'+rows.map(r=>r.map(x=>`"${String(x).replaceAll('"','""')}"`).join(',')).join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='offers-codes.csv';a.click();URL.revokeObjectURL(a.href)
  }
  const shownCodes=store.codes.filter(c=>!selected||c.offerId===selected).slice(0,200)
@@ -75,23 +80,31 @@ export default function App(){
    </div>
    <div id="o-reader" className={scanning?'o-reader on':'o-reader'}/>
    {input&&(!found?<p className="q-warn">الكود غير موجود</p>:foundOffer&&<div className="q-card">
-     <strong>{foundOffer.title}</strong><span className="q-badge">{found.usedAt?'مستخدم':'متاح'}</span>
-     <p>{foundOffer.description}</p><p>المعلن: {foundOffer.advertiser||'—'} · الحملة: {foundOffer.campaign||'—'} · الفرع: {branchLabel(foundOffer.branch)}{foundOffer.expires?` · ينتهي ${foundOffer.expires}`:''}</p>
+     <strong>{benefitLabel(foundOffer)}</strong><span className="q-badge">{found.usedAt?'مستخدم':'متاح'}</span>
+     <p>{foundOffer.description}{foundOffer.itemName?` · الصنف: ${foundOffer.itemName} (سعره ${foundOffer.itemPrice} ريال)`:''}</p><p>المعلن: {foundOffer.advertiser||'—'} · الحملة: {foundOffer.campaign||'—'} · الفرع: {branchLabel(foundOffer.branch)}{foundOffer.expires?` · ينتهي ${foundOffer.expires}`:''}</p>
      {found.usedAt?<p>استُخدم {fmtDate(found.usedAt)} في {branchLabel(found.usedBranch||'all')}</p>:<button type="button" className="o-use" onClick={redeem}>تأكيد استخدام العرض</button>}
    </div>)}
   </section>
 
   <section className="q-section"><div className="q-head"><h2>إنشاء عرض / حملة معلن</h2><button type="button" onClick={exportCsv}>تصدير CSV</button></div>
    <div className="q-form">
-    <label>اسم العرض<input value={form.title} onChange={e=>setForm({...form,title:e.target.value})} placeholder="خصم 20%"/></label>
+    <label>اسم العرض<input value={form.title} onChange={e=>setForm({...form,title:e.target.value})} placeholder="يُكتب تلقائيًا من الصنف إن تركته فارغًا"/></label>
     <label>الوصف<input value={form.description} onChange={e=>setForm({...form,description:e.target.value})} placeholder="على طلبات الصالة"/></label>
     <label>المعلن / المصدر<input value={form.advertiser} onChange={e=>setForm({...form,advertiser:e.target.value})} placeholder="اسم المعلن أو المنصة"/></label>
     <label>الحملة<input value={form.campaign} onChange={e=>setForm({...form,campaign:e.target.value})} placeholder="سناب — يناير"/></label>
-    <label>الفرع<select value={form.branch} onChange={e=>setForm({...form,branch:e.target.value as OfferBranch})}><option value="all">الفرعان</option><option value="wasita">الوسيطاء</option><option value="beirut">بيروت (الخزامى)</option></select></label>
+    <label>الصنف من المنيو<select value={form.itemId} onChange={e=>setForm({...form,itemId:e.target.value})}><option value="">بدون صنف محدد</option>{menuCategories.map(cat=><optgroup key={cat} label={cat}>{MENU.filter(x=>x.category===cat).map(x=><option key={x.id} value={x.id}>{x.name} — {x.price} ريال</option>)}</optgroup>)}</select></label>
+    <label>نوع الكود<select value={form.benefitType} onChange={e=>setForm({...form,benefitType:e.target.value as BenefitType})}><option value="free">الصنف مجانًا (للمعلنين والبلوجرات)</option><option value="discount">خصم على الصنف</option><option value="general">عرض عام</option></select></label>
+    {form.benefitType==='discount'&&<><label>قيمة الخصم<input type="number" min="1" value={form.discountValue} onChange={e=>setForm({...form,discountValue:Number(e.target.value)})}/></label><label>وحدة الخصم<select value={form.discountUnit} onChange={e=>setForm({...form,discountUnit:e.target.value as 'percent'|'sar'})}><option value="percent">%</option><option value="sar">ريال</option></select></label></>}
+    <label>الفرع<select value={form.branch} onChange={e=>setForm({...form,branch:e.target.value as OfferBranch})}><option value="all">الكل — أي فرع (الوسيطاء أو بيروت)</option><option value="wasita">الوسيطاء</option><option value="beirut">بيروت (الخزامى)</option></select></label>
     <label>تاريخ الانتهاء<input type="date" value={form.expires} onChange={e=>setForm({...form,expires:e.target.value})}/></label>
     <label>عدد الأكواد<input type="number" min="1" max="500" value={form.count} onChange={e=>setForm({...form,count:Number(e.target.value)})}/></label>
    </div>
    <button type="button" className="o-use" onClick={create}>إنشاء الأكواد وQR</button>
+  </section>
+
+  <section className="q-section"><div className="q-head"><h2>أصناف المنيو</h2></div>
+   <p>اضغط أي صنف لاختياره في نموذج إنشاء الكود أعلاه، ثم اختر مجانًا أو خصم وحدد المعلن والفرع (الكل = يستفيد من أي فرع).</p>
+   {menuCategories.map(cat=><div key={cat}><h3>{cat}</h3><div className="o-grid">{MENU.filter(x=>x.category===cat).map(x=><button type="button" key={x.id} className="o-code" onClick={()=>{setForm(f=>({...f,itemId:x.id}));setMsg(`اختير: ${x.name} — ${x.price} ريال`);window.scrollTo({top:0,behavior:'smooth'})}}><strong>{x.name}</strong><span>{x.price} ريال</span>{form.itemId===x.id&&<small>مختار ✓</small>}</button>)}</div></div>)}
   </section>
 
   <section className="q-section"><div className="q-head"><h2>تتبع المعلنين والحملات</h2></div>
@@ -102,8 +115,8 @@ export default function App(){
 
   <section className="q-section"><div className="q-head"><h2>العروض</h2><button type="button" onClick={()=>window.print()}>طباعة الأكواد المعروضة</button></div>
    <div className="q-list">{store.offers.map(o=>{const s=stats(o.id);return <article className="q-card" key={o.id}>
-    <strong>{o.title}</strong><span className="q-badge">{o.active?'فعال':'موقوف'}</span>
-    <p>{o.description} · المعلن: {o.advertiser||'—'} · الحملة: {o.campaign||'—'} · {branchLabel(o.branch)}{o.expires?` · ينتهي ${o.expires}`:''}</p>
+    <strong>{benefitLabel(o)}</strong><span className="q-badge">{o.active?'فعال':'موقوف'}</span>
+    <p>{o.description}{o.itemName?` · الصنف ${o.itemName} (${o.itemPrice} ريال)`:''} · المعلن: {o.advertiser||'—'} · الحملة: {o.campaign||'—'} · {branchLabel(o.branch)}{o.expires?` · ينتهي ${o.expires}`:''}</p>
     <p>الأكواد {s.total} · مستخدم {s.used} · متبقي {s.left}</p>
     <div className="q-actions"><button type="button" onClick={()=>setSelected(selected===o.id?'':o.id)}>{selected===o.id?'عرض الكل':'عرض أكواده'}</button>
     <button type="button" onClick={()=>addCodes(o)}>أكواد إضافية</button>
@@ -113,7 +126,7 @@ export default function App(){
 
   <section className="q-section o-print"><div className="q-head"><h2>الأكواد {selected?`(${shownCodes.length})`:''}</h2></div>
    <div className="o-grid">{shownCodes.map(c=>{const o=offerById.get(c.offerId);return <article className={`o-code ${c.usedAt?'used':''}`} key={c.id}>
-    <QrImg code={c.code}/><strong dir="ltr">{c.code}</strong><span>{o?.title}</span><small>{o?.advertiser}{o?.campaign?` — ${o.campaign}`:''}</small>
+    <QrImg code={c.code}/><strong dir="ltr">{c.code}</strong><span>{o?benefitLabel(o):''}</span><small>{o?.itemName?`${o.itemName} · `:''}{o?branchLabel(o.branch):''}</small><small>{o?.advertiser}{o?.campaign?` — ${o.campaign}`:''}</small>
     <small>{c.usedAt?`مستخدم ${fmtDate(c.usedAt)} · ${branchLabel(c.usedBranch||'all')}`:'متاح'}</small>
     <button type="button" onClick={()=>{navigator.clipboard?.writeText(c.code);setMsg('نُسخ الكود')}}>نسخ</button>
    </article>})}</div>
@@ -121,7 +134,7 @@ export default function App(){
   </section>
 
   <section className="q-section"><div className="q-head"><h2>سجل الاستخدام</h2></div>
-   {!usedCodes.length?<p className="q-empty">لا استخدام بعد</p>:usedCodes.slice(0,100).map(c=>{const o=offerById.get(c.offerId);return <p key={c.id}>{fmtDate(c.usedAt)} · {branchLabel(c.usedBranch||'all')} · {o?.title} · المعلن {o?.advertiser||'—'} / {o?.campaign||'—'} · <span dir="ltr">{c.code}</span></p>})}
+   {!usedCodes.length?<p className="q-empty">لا استخدام بعد</p>:usedCodes.slice(0,100).map(c=>{const o=offerById.get(c.offerId);return <p key={c.id}>{fmtDate(c.usedAt)} · {branchLabel(c.usedBranch||'all')} · {o?benefitLabel(o):''} · المعلن {o?.advertiser||'—'} / {o?.campaign||'—'} · <span dir="ltr">{c.code}</span></p>})}
   </section>
  </div>
 }

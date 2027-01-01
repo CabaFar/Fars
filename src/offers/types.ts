@@ -1,7 +1,8 @@
 export type BranchId='wasita'|'beirut'
 export type OfferBranch=BranchId|'all'
-export const branchLabel=(b:OfferBranch)=>b==='all'?'الفرعان':b==='wasita'?'الوسيطاء':'بيروت (الخزامى)'
-export type Offer={id:string;title:string;description:string;advertiser:string;campaign:string;branch:OfferBranch;expires:string;active:boolean;createdAt:string}
+export const branchLabel=(b:OfferBranch)=>b==='all'?'الكل (أي فرع)':b==='wasita'?'الوسيطاء':'بيروت (الخزامى)'
+export type BenefitType='free'|'discount'|'general'
+export type Offer={id:string;title:string;description:string;advertiser:string;campaign:string;branch:OfferBranch;expires:string;active:boolean;createdAt:string;itemId?:string;itemName?:string;itemPrice?:string;benefitType?:BenefitType;discountValue?:number;discountUnit?:'percent'|'sar'}
 export type OfferCode={id:string;offerId:string;code:string;usedAt:string;usedBranch:BranchId|''}
 export type OffersStore={version:1;offers:Offer[];codes:OfferCode[]}
 export const emptyStore=():OffersStore=>({version:1,offers:[],codes:[]})
