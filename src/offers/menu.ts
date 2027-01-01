@@ -1,4 +1,5 @@
-export type MenuItem={id:string;name:string;price:string;category:string}
+import type {MenuItem} from './types'
+export type {MenuItem}
 const m=(category:string,items:[string,string][]):MenuItem[]=>items.map(([name,price],i)=>({id:`${category}-${i}`,name,price,category}))
 export const MENU:MenuItem[]=[
  ...m('الشاورما',[['شاورما بسيط','6'],['صاروخ بسيط','10'],['صامولي بسيط','5'],['شاورما بالجبن عكاوي','11'],['شرائح شاورما','22'],['بوكس بسيط','69']]),
@@ -8,4 +9,4 @@ export const MENU:MenuItem[]=[
  ...m('الصوصات',[['ثوم','2'],['ثوم حار','2'],['صوص بسيط','2'],['طحينة','2']]),
  ...m('المشروبات',[['المشروبات الغازية','2.5'],['عصير ربيع','2']]),
 ]
-export const menuCategories=[...new Set(MENU.map(x=>x.category))]
+export const menuCategoriesOf=(items:MenuItem[])=>[...new Set(items.map(x=>x.category).filter(Boolean))]
