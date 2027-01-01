@@ -107,6 +107,17 @@ export default function App(){
   if(ids.has(found?.id||''))setInput('')
   setMsg(`تم حذف ${targets.length} كود`)
  }
+ function deleteOffer(o:Offer){
+  if(!isOwner)return
+  const codes=store.codes.filter(c=>c.offerId===o.id)
+  const used=codes.filter(c=>c.usedAt).length
+  const left=codes.length-used
+  if(!confirm(`حذف العرض «${benefitLabel(o)}» نهائيًا؟\nسيُحذف معه ${codes.length} كود (${left} متبقي لن يعمل بعد الحذف${used?`، و${used} مستخدم سيختفي من سجل الاستخدام وتتبع المعلن/الحملة`:''}).\nأصناف المنيو تبقى، ولا يمكن التراجع.`))return
+  update({...store,offers:store.offers.filter(x=>x.id!==o.id),codes:store.codes.filter(c=>c.offerId!==o.id),codesDeletedAt:new Date().toISOString()})
+  if(selected===o.id)setSelected('')
+  if(found?.offerId===o.id)setInput('')
+  setMsg(`تم حذف العرض «${benefitLabel(o)}» وأكواده (${codes.length})`)
+ }
  function redeem(){
   if(!found||!foundOffer)return
   if(found.usedAt){setMsg('الكود مستخدم سابقًا');return}
@@ -220,7 +231,8 @@ export default function App(){
     <p>الأكواد {s.total} · مستخدم {s.used} · متبقي {s.left}</p>
     <div className="q-actions"><button type="button" onClick={()=>setSelected(selected===o.id?'':o.id)}>{selected===o.id?'عرض الكل':'عرض أكواده'}</button>
     <button type="button" onClick={()=>addCodes(o)}>أكواد إضافية</button>
-    <button type="button" onClick={()=>update({...store,offers:store.offers.map(x=>x.id===o.id?{...x,active:!x.active}:x)})}>{o.active?'إيقاف':'تفعيل'}</button></div>
+    <button type="button" onClick={()=>update({...store,offers:store.offers.map(x=>x.id===o.id?{...x,active:!x.active}:x)})}>{o.active?'إيقاف':'تفعيل'}</button>
+    {isOwner&&<button type="button" onClick={()=>deleteOffer(o)}>حذف العرض</button>}</div>
    </article>})}</div>
   </section>
 
